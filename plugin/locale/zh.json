@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "单篇论文阅读助手",
+    "description": "完全离线地读一篇论文：把 Word、文字版 PDF、扫描版 PDF、图片转成结构化 Markdown，用本地 7B 模型解释术语、翻译段落，并生成 300–500 字导览摘要后用 Piper 朗读。",
+    "detail": "docs/DETAIL.md"
+  }
+}

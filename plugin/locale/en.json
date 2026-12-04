@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Paper reading guide",
+    "description": "Read one paper fully offline: turn Word, text PDF, scanned PDF, or images into structured Markdown, explain terms and translate paragraphs with a local 7B model, then synthesize a 300–500 character reading guide spoken by Piper.",
+    "detail": "docs/DETAIL.md"
+  }
+}

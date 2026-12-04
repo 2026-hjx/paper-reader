@@ -1,0 +1,36 @@
+# paper-reader bundle.
+#
+# One Host row registers the four model-facing tools (ingest_document,
+# explain_term, translate_to_zh, summarize_for_reading). Everything runs inside
+# this machine: document parsing uses the local Python/omnilector install,
+# speech uses the local Piper binary, and every model call is a POST to the
+# loopback Ollama endpoint in `ollama.baseUrl`.
+#
+# Paths are portable: `${VAR}` / `%VAR%` are expanded from the environment, and
+# an unset variable falls back to the built-in default in index.js. On a new
+# machine either export these variables or replace the placeholders directly.
+- insert:
+    - id: paper-reader
+      name: '@local/paper-reader'
+      config:
+        # Interpreter that has omnilector[office,layout] installed.
+        python: '${PAPER_READER_PYTHON}'
+        # OCR language pack downloaded with `omnilector download --lang zh`.
+        languages: zh
+        layout: true
+        maxPages: 80
+        timeoutMs: 600000
+        # Local model provider for this plugin's tools. Loopback only.
+        ollama:
+          id: local-ollama
+          baseUrl: 'http://127.0.0.1:11434/v1'
+          protocol: openai-completions
+          model: qwen2.5:7b
+          maxPromptTokens: 2000
+          temperature: 0.2
+          timeoutMs: 180000
+        # Local speech synthesis for the reading-guide summary.
+        piper:
+          exe: '${PAPER_READER_PIPER_EXE}'
+          voice: '${PAPER_READER_PIPER_VOICE}'
+          outputDir: '${PAPER_READER_AUDIO_DIR}'

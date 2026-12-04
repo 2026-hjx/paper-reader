@@ -1,0 +1,42 @@
+# ---- dependencies ----
+node_modules/
+.pnpm-store/
+
+# ---- python ----
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+# pip 在项目目录里留下的临时工作目录（安装失败时常见）
+pip-install-*/
+pip-unpack-*/
+pip-metadata-*/
+pip-build-tracker-*/
+pip-ephem-wheel-cache-*/
+
+# ---- generated audio (Piper output) ----
+*.wav
+*.mp3
+*.m4a
+*.flac
+
+# ---- logs ----
+logs/
+*.log
+
+# ---- local config / secrets ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.json
+
+# ---- editors / OS ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
