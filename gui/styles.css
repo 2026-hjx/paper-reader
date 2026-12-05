@@ -1,40 +1,83 @@
-/* paper-reader — 极简学术阅读界面
-   目标：护眼的浅色/深色两套配色、圆角卡片、弱化边框、增加留白。
-   Gradio 的 .dark 类会挂在根节点上，两套变量随之切换。 */
+/* paper-reader — 流萤春日配色（day）／深蓝夜色（night）
+   白天：薄荷绿 → 鹅黄 → 淡粉 的柔和渐变 + 半透明毛玻璃卡片
+   夜晚：深蓝灰渐变 + 同款毛玻璃（暗色）
+   通过 body.dark 切换，Gradio 自己也是按这个类切换主题。 */
 
+/* ---------------- 白天：流萤春日 ---------------- */
 :root {
-  --pr-page: #f4f6f9;
-  --pr-card: #ffffff;
-  --pr-card-soft: #fbfcfe;
-  --pr-border: rgba(17, 24, 39, 0.07);
-  --pr-shadow: 0 10px 30px rgba(17, 24, 39, 0.06);
-  --pr-text: #1b2430;
-  --pr-muted: rgba(27, 36, 48, 0.58);
-  --pr-accent: #1f5fbf;
-  --pr-accent-2: #174a96;
-  --pr-accent-soft: rgba(31, 95, 191, 0.10);
-  --pr-radius: 16px;
+  --pr-grad: linear-gradient(135deg, #e0f2e9 0%, #fcf4e3 50%, #f8e6e8 100%);
+  --pr-ink: #1f3d33;
+  --pr-muted: rgba(31, 61, 51, 0.62);
+  --pr-card: rgba(255, 255, 255, 0.6);
+  --pr-card-strong: rgba(255, 255, 255, 0.78);
+  --pr-card-border: rgba(255, 255, 255, 0.75);
+  --pr-shadow: 0 12px 36px rgba(96, 148, 124, 0.16);
+  --pr-accent: #3f8f74;
+  --pr-accent-2: #2f6f5a;
+  --pr-accent-soft: rgba(63, 143, 116, 0.12);
+  --pr-input: rgba(255, 255, 255, 0.62);
+  --pr-radius: 18px;
   --pr-radius-sm: 12px;
+  --pr-hair: rgba(63, 143, 116, 0.16);
 }
 
-.dark {
-  --pr-page: #0e1116;
-  --pr-card: #161a21;
-  --pr-card-soft: #1b2029;
-  --pr-border: rgba(255, 255, 255, 0.07);
-  --pr-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
-  --pr-text: #e6eaf0;
-  --pr-muted: rgba(230, 234, 240, 0.58);
-  --pr-accent: #5b8dff;
-  --pr-accent-2: #7aa5ff;
-  --pr-accent-soft: rgba(91, 141, 255, 0.14);
+/* ---------------- 夜晚：深蓝毛玻璃 ---------------- */
+body.dark {
+  --pr-grad: linear-gradient(135deg, #0c1a24 0%, #101a25 50%, #16202c 100%);
+  --pr-ink: #e3efe9;
+  --pr-muted: rgba(227, 239, 233, 0.62);
+  --pr-card: rgba(28, 40, 54, 0.55);
+  --pr-card-strong: rgba(30, 43, 58, 0.72);
+  --pr-card-border: rgba(255, 255, 255, 0.09);
+  --pr-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  --pr-accent: #7fc9ae;
+  --pr-accent-2: #a5dcc6;
+  --pr-accent-soft: rgba(127, 201, 174, 0.16);
+  --pr-input: rgba(255, 255, 255, 0.06);
+  --pr-hair: rgba(255, 255, 255, 0.1);
 }
 
-/* ---------------- 页面底色与字体 ---------------- */
-body,
+/* ---------------- 让 Gradio 自己的变量也跟随 ---------------- */
+:root,
 .gradio-container {
-  background: var(--pr-page) !important;
-  color: var(--pr-text);
+  --body-background-fill: transparent !important;
+  --background-fill-primary: rgba(255, 255, 255, 0.55) !important;
+  --background-fill-secondary: rgba(255, 255, 255, 0.4) !important;
+  --block-background-fill: rgba(255, 255, 255, 0.55) !important;
+  --input-background-fill: rgba(255, 255, 255, 0.62) !important;
+  --border-color-primary: rgba(63, 143, 116, 0.16) !important;
+  --body-text-color: #1f3d33 !important;
+  --block-label-text-color: #2f6f5a !important;
+  --block-title-text-color: #1f3d33 !important;
+  --color-accent: #3f8f74 !important;
+  --color-accent-soft: rgba(63, 143, 116, 0.12) !important;
+  --button-primary-background-fill: #3f8f74 !important;
+  --button-primary-text-color: #ffffff !important;
+}
+
+body.dark,
+body.dark .gradio-container {
+  --background-fill-primary: rgba(28, 40, 54, 0.55) !important;
+  --background-fill-secondary: rgba(28, 40, 54, 0.4) !important;
+  --block-background-fill: rgba(28, 40, 54, 0.55) !important;
+  --input-background-fill: rgba(255, 255, 255, 0.06) !important;
+  --border-color-primary: rgba(255, 255, 255, 0.1) !important;
+  --body-text-color: #e3efe9 !important;
+  --block-label-text-color: #9fd6c0 !important;
+  --block-title-text-color: #e3efe9 !important;
+  --color-accent: #7fc9ae !important;
+  --color-accent-soft: rgba(127, 201, 174, 0.16) !important;
+  --button-primary-background-fill: #7fc9ae !important;
+  --button-primary-text-color: #0c1a24 !important;
+}
+
+/* ---------------- 页面底色 ---------------- */
+body,
+.gradio-container,
+gradio-app {
+  background: var(--pr-grad) !important;
+  background-attachment: fixed !important;
+  color: var(--pr-ink) !important;
   font-family: "Segoe UI", "Microsoft YaHei", "PingFang SC", system-ui, -apple-system, sans-serif !important;
 }
 
@@ -42,58 +85,63 @@ body,
   max-width: 1440px !important;
   width: 100% !important;
   margin: 0 auto !important;
-  padding: 20px 22px 40px !important;
+  padding: 26px 24px 44px !important;
 }
 
-/* Gradio 自己的内容容器会限制宽度（实测只有 836px），这里放开 */
+/* Gradio 的内容容器会限制宽度，放开 */
 .gradio-container .wrap,
 .gradio-container main.contain,
 .gradio-container .main {
   max-width: 100% !important;
   width: 100% !important;
+  background: transparent !important;
 }
 
-/* 统一弱化 Gradio 默认的粗边框 */
+/* 弱化默认边框 */
 .block,
 .form,
 .panel {
-  border-color: var(--pr-border) !important;
+  border-color: var(--pr-hair) !important;
 }
 
-/* ---------------- 顶部 hero 卡片 ---------------- */
+/* ---------------- 顶部 hero ---------------- */
 .pr-hero {
-  background: linear-gradient(135deg, var(--pr-card) 0%, var(--pr-card-soft) 100%);
-  border: 1px solid var(--pr-border);
-  border-radius: 20px;
-  box-shadow: var(--pr-shadow);
-  padding: 26px 30px 24px;
+  position: relative;
+  background: var(--pr-card) !important;
+  backdrop-filter: blur(18px) saturate(120%);
+  -webkit-backdrop-filter: blur(18px) saturate(120%);
+  border: 1px solid var(--pr-card-border) !important;
+  border-radius: 22px !important;
+  box-shadow: var(--pr-shadow) !important;
+  padding: 28px 32px 26px !important;
   margin-bottom: 18px;
 }
 
 .pr-hero-badge {
   display: inline-block;
   font-size: 11px;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--pr-accent);
   background: var(--pr-accent-soft);
   border-radius: 999px;
-  padding: 4px 12px;
+  padding: 5px 13px;
   margin-bottom: 12px;
 }
 
 .pr-hero h1 {
   margin: 0 0 8px;
-  font-size: 27px;
+  font-size: 28px;
   font-weight: 650;
   letter-spacing: -0.01em;
+  color: var(--pr-ink);
 }
 
 .pr-hero p {
   margin: 0;
   color: var(--pr-muted);
   font-size: 14px;
-  line-height: 1.7;
+  line-height: 1.75;
 }
 
 .pr-hero-meta {
@@ -103,23 +151,25 @@ body,
   font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
 }
 
-/* ---------------- 卡片 ---------------- */
+/* ---------------- 毛玻璃卡片 ---------------- */
 .pr-card,
 #pr_tools_card,
 #pr_export_card {
   background: var(--pr-card) !important;
-  border: 1px solid var(--pr-border) !important;
+  backdrop-filter: blur(16px) saturate(120%);
+  -webkit-backdrop-filter: blur(16px) saturate(120%);
+  border: 1px solid var(--pr-card-border) !important;
   border-radius: var(--pr-radius) !important;
-  box-shadow: var(--pr-shadow);
-  padding: 16px 18px 18px !important;
+  box-shadow: var(--pr-shadow) !important;
+  padding: 18px 20px 20px !important;
   box-sizing: border-box !important;
 }
 
-/* Group 内部还有一层同名容器，别再画一张卡片 */
 #pr_tools_card .styler,
 #pr_export_card .styler,
 #pr_tools_card .gr-group,
-#pr_export_card .gr-group {
+#pr_export_card .gr-group,
+.pr-card .styler {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -131,21 +181,7 @@ body,
   background: transparent !important;
 }
 
-/* Gradio 给 Group 套了一层灰底 styler，卡片里要去掉 */
-.pr-card .styler,
-.gr-group .styler {
-  background: transparent !important;
-  border: none !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-}
-
-.gr-group.pr-card {
-  padding: 16px 18px 18px !important;
-  overflow: visible !important;
-}
-
-/* 主区域强制两栏：左 1/3、右 2/3 */
+/* ---------------- 主区域：左 1/3，右 2/3 ---------------- */
 #pr_main {
   flex-wrap: nowrap !important;
   align-items: flex-start !important;
@@ -167,18 +203,94 @@ body,
   min-width: 0 !important;
 }
 
-/* ---------------- Tabs（检索 / 问答） ---------------- */
+/* ---------------- 主按钮 ---------------- */
+#pr_run {
+  background: linear-gradient(135deg, var(--pr-accent) 0%, var(--pr-accent-2) 100%) !important;
+  border: none !important;
+  border-radius: 14px !important;
+  color: #fff !important;
+  font-weight: 650 !important;
+  letter-spacing: 0.02em;
+  padding: 15px 18px !important;
+  box-shadow: 0 10px 24px rgba(63, 143, 116, 0.3) !important;
+  transition: transform 120ms ease, box-shadow 160ms ease;
+}
+
+body.dark #pr_run {
+  color: #0c1a24 !important;
+}
+
+#pr_run:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 14px 30px rgba(63, 143, 116, 0.38) !important;
+}
+
+/* ---------------- 上传区：别再裁掉文字/图标 ---------------- */
+#pr_upload {
+  background: var(--pr-input) !important;
+  border: 1px dashed var(--pr-hair) !important;
+  border-radius: 14px !important;
+  padding: 4px !important;
+  overflow: visible !important;
+}
+
+#pr_upload .wrap,
+#pr_upload .block,
+#pr_upload .file-preview {
+  overflow: visible !important;
+}
+
+#pr_upload .icon-wrap,
+#pr_upload svg {
+  margin-bottom: 6px;
+}
+
+#pr_upload span,
+#pr_upload p {
+  line-height: 1.6 !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: clip !important;
+}
+
+/* ---------------- 状态 / 音频 ---------------- */
+#pr_status,
+#pr_status textarea {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  color: var(--pr-muted) !important;
+  font-size: 12.5px !important;
+  min-height: 44px !important;
+}
+
+#pr_status {
+  padding: 2px 2px 0 !important;
+}
+
+#pr_audio {
+  background: var(--pr-input) !important;
+  border: 1px solid var(--pr-hair) !important;
+  border-radius: 14px !important;
+  padding: 6px !important;
+}
+
+#pr_audio audio {
+  border-radius: 10px;
+}
+
+/* ---------------- Tabs ---------------- */
 #pr_tools .tab-nav {
-  border-bottom: 1px solid var(--pr-border) !important;
-  gap: 6px;
-  padding: 0 2px 6px !important;
+  border-bottom: 1px solid var(--pr-hair) !important;
+  gap: 8px;
+  padding: 0 2px 8px !important;
   background: transparent !important;
 }
 
 #pr_tools .tab-nav button {
   border-radius: 999px !important;
-  border: none !important;
-  padding: 7px 16px !important;
+  border: 1px solid transparent !important;
+  padding: 7px 18px !important;
   font-size: 13px !important;
   color: var(--pr-muted) !important;
   background: transparent !important;
@@ -187,15 +299,15 @@ body,
 #pr_tools .tab-nav button.selected {
   color: var(--pr-accent) !important;
   background: var(--pr-accent-soft) !important;
+  border-color: var(--pr-hair) !important;
   font-weight: 600 !important;
 }
 
-/* Gradio 的 tab 面板默认带一块灰色底，去掉它 */
 #pr_tools .tabitem {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
-  padding: 12px 0 0 !important;
+  padding: 14px 0 0 !important;
 }
 
 #pr_tools .row {
@@ -203,15 +315,11 @@ body,
   flex-wrap: nowrap !important;
 }
 
-#pr_tools button {
-  min-width: 92px;
-}
-
 #pr_search {
-  border-radius: var(--pr-radius-sm) !important;
-  border: 1px solid var(--pr-border) !important;
-  background: var(--pr-card-soft) !important;
-  color: var(--pr-text) !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--pr-hair) !important;
+  background: var(--pr-input) !important;
+  color: var(--pr-ink) !important;
   min-width: 96px !important;
   font-weight: 500 !important;
 }
@@ -222,7 +330,7 @@ body,
 }
 
 #pr_qa {
-  border-radius: var(--pr-radius-sm) !important;
+  border-radius: 12px !important;
   border: none !important;
   background: linear-gradient(135deg, var(--pr-accent) 0%, var(--pr-accent-2) 100%) !important;
   color: #fff !important;
@@ -230,59 +338,84 @@ body,
   font-weight: 600 !important;
 }
 
-/* ---------------- 主按钮（一键总结） ---------------- */
-#pr_run {
-  background: linear-gradient(135deg, var(--pr-accent) 0%, var(--pr-accent-2) 100%) !important;
-  border: none !important;
-  border-radius: 14px !important;
-  color: #fff !important;
-  font-weight: 600 !important;
-  letter-spacing: 0.02em;
-  padding: 14px 18px !important;
-  box-shadow: 0 8px 22px rgba(31, 95, 191, 0.28);
-  transition: transform 120ms ease, box-shadow 160ms ease;
+body.dark #pr_qa {
+  color: #0c1a24 !important;
 }
 
-#pr_run:hover {
-  transform: translateY(-1px);
-  box-shadow: 0 12px 28px rgba(31, 95, 191, 0.34);
+/* ---------------- 输入框 ---------------- */
+.gradio-container textarea,
+.gradio-container input[type="text"],
+.gradio-container input[type="search"] {
+  background: var(--pr-input) !important;
+  border-color: var(--pr-hair) !important;
+  color: var(--pr-ink) !important;
+  border-radius: 12px !important;
 }
 
-/* ---------------- 状态栏 / 音频 融进背景 ---------------- */
-#pr_status,
-#pr_status textarea {
-  background: transparent !important;
+/* 标签胶囊：只给"小胶囊"上色，别碰块级 label（会变成大色块） */
+.block-label,
+#pr_main span.svelte-jdcl7l,
+#pr_main label:not(.container),
+#pr_tts span.svelte-jdcl7l,
+#pr_tts label:not(.container),
+#pr_tools_card label:not(.container) span,
+#pr_export_card label:not(.container) span,
+.pr-card label:not(.container) span {
+  background: var(--pr-accent-soft) !important;
+  color: var(--pr-accent) !important;
   border: none !important;
+  border-radius: 999px !important;
   box-shadow: none !important;
-  color: var(--pr-muted) !important;
-  font-size: 12.5px !important;
 }
 
-#pr_status {
-  padding: 2px 2px 0 !important;
+#pr_tts label,
+#pr_tts span {
+  background: var(--pr-accent-soft) !important;
+  color: var(--pr-accent) !important;
+  border: none !important;
+  border-radius: 999px !important;
 }
 
-#pr_audio {
-  background: var(--pr-card-soft) !important;
-  border: 1px solid var(--pr-border) !important;
-  border-radius: var(--pr-radius-sm) !important;
-  padding: 6px !important;
+/* 折叠面板 */
+.gradio-container .label-wrap {
+  font-size: 13px !important;
+  color: var(--pr-ink) !important;
+  padding: 6px 2px !important;
 }
 
-/* ---------------- 搜索命中的关键词 ---------------- */
+/* ---------------- 日夜切换按钮 ---------------- */
+#pr_theme {
+  position: fixed !important;
+  top: 26px !important;
+  right: 30px !important;
+  z-index: 999 !important;
+  width: auto !important;
+  min-width: 108px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--pr-card-border) !important;
+  background: var(--pr-card-strong) !important;
+  backdrop-filter: blur(14px);
+  color: var(--pr-ink) !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  box-shadow: var(--pr-shadow) !important;
+  padding: 8px 14px !important;
+}
+
+/* ---------------- 搜索命中 ---------------- */
 mark {
-  background: #f7d774 !important;
-  color: #1b2430 !important;
+  background: rgba(255, 214, 102, 0.55) !important;
+  color: #1f3d33 !important;
   border-radius: 4px;
   padding: 0 3px;
 }
 
-.dark mark {
-  background: #8a6d1f !important;
+body.dark mark {
+  background: rgba(255, 206, 84, 0.35) !important;
   color: #fdf6e3 !important;
 }
 
-/* ---------------- 细节留白 ---------------- */
+/* ---------------- 细节 ---------------- */
 .gradio-container .gap {
   gap: 14px !important;
 }
@@ -295,32 +428,6 @@ label.block,
   letter-spacing: 0.02em;
 }
 
-/* 输入区统一成柔和的卡片色，避免深色模式下刺眼的蓝灰 */
-.gradio-container textarea,
-.gradio-container input[type="text"],
-.gradio-container input[type="search"] {
-  background: var(--pr-card-soft) !important;
-  border-color: var(--pr-border) !important;
-  color: var(--pr-text) !important;
-  border-radius: var(--pr-radius-sm) !important;
-}
-
-/* 标签胶囊低调一点 */
-.block-label {
-  background: var(--pr-accent-soft) !important;
-  color: var(--pr-accent) !important;
-  border: none !important;
-  border-radius: 999px !important;
-}
-
-/* 折叠面板更像卡片 */
-.gradio-container .label-wrap {
-  font-size: 13px !important;
-  color: var(--pr-text) !important;
-  padding: 6px 2px !important;
-}
-
-/* 底部页脚低调一点 */
 footer {
   display: none !important;
 }

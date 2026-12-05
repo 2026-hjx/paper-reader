@@ -290,6 +290,28 @@ Gradio **没有**"选中文本"事件（`gr.Textbox.select` 是组件获得焦�
 
 > 这两张图是改版后的实际渲染结果，不是设计稿。改完后 `RESULT: PASS`（摘要 / 检索 / 问答 / 导出全部正常）。
 
+## 5.9 流萤春日主题 + 日夜切换（Phase 8）
+
+- 白日背景：`linear-gradient(135deg, #e0f2e9 0%, #fcf4e3 50%, #f8e6e8 100%)`（薄荷 → 鹅黄 → 淡粉）；
+- 夜间背景：`linear-gradient(135deg, #0c1a24, #101a25, #16202c)`；
+- 卡片：`rgba(255,255,255,.6)` + `backdrop-filter: blur(16px) saturate(120%)` + 薄荷色柔和阴影；夜间 `rgba(28,40,54,.55)`；
+- 文字：深墨绿 `#1f3d33`（夜间 `#e3efe9`）；
+- 右上角固定「🌗 日夜模式」按钮，JS 切换 `body.dark` 并写入 `localStorage.theme`；刷新后用注入脚本恢复。
+
+**关键发现**：Gradio 6 会把 `css_paths` 里的选择器做容器作用域重写（`body.dark` 会变成 `.dark .gradio-container ... body`，永远不匹配），
+所以最终把样式以 `<style>` 直接注入 `head`（`_head_html()`），全局生效——`body` 背景渐变、`body.dark` 变量切换才work。
+
+组件细节修复：
+
+| 问题 | 处理 |
+|---|---|
+| 上传框文字/图标被裁 | `#pr_upload` 虚线框 + `overflow: visible` + 内边距，高度 170 |
+| 音色名太长被截断 | 下拉显示短名（慧慧 (SAPI) / Zira (English) / Piper · 花言），值仍是 `sapi:huihui` 等 |
+| 音频掉在最下面 | 顺序固定为 上传 → 引擎 → 一键总结 → 状态 → 音频 → 统计 |
+| 结构大纲占满首屏 | `open=False` 默认折叠 |
+
+最终截图见 `docs/screenshots/ui-day.png` / `ui-night.png`（真实渲染）。
+
 ## 6. Gradio 6 的坑（已适配）
 
 本机装的是 Gradio **6.33.0**，与网上多数 4/5 版教程有出入：

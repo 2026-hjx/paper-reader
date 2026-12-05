@@ -233,11 +233,11 @@ cd C:\Users\skk\Documents\deepseek-harness\default-workspace\paper-reader
 python gui\app.py                 # 自动打开 http://127.0.0.1:7860
 ```
 
-界面：顶部 hero 卡片 → 检索 / 问答 Tabs → 左栏（上传、朗读引擎、一键总结、状态、音频）占 1/3，右栏（摘要、结构大纲、关键句、原文、划词面板）占 2/3 → 底部导出卡片。深色/浅色模式跟随系统。
+界面：流萤春日配色（薄荷绿→鹅黄→淡粉渐变 + 半透明毛玻璃卡片），右上角「🌗 日夜模式」一键切换深蓝夜色；顶部 hero 卡片 → 检索 / 问答 Tabs → 左栏（上传、朗读引擎、一键总结、状态、音频）占 1/3，右栏（摘要、结构大纲、关键句、原文、划词面板）占 2/3 → 底部导出卡片。
 
-| 浅色 | 深色 |
+| 白天（流萤春日） | 夜晚（深蓝毛玻璃） |
 |---|---|
-| ![light](docs/screenshots/ui-light.png) | ![dark](docs/screenshots/ui-dark.png) |
+| ![day](docs/screenshots/ui-day.png) | ![night](docs/screenshots/ui-night.png) |
 
 功能：关键词检索（高亮）、基于原文的智能问答（带段号引用）、结构大纲、划词翻译/解释、Markdown 笔记导出。
 

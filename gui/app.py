@@ -48,11 +48,54 @@ HERO_HTML = """
 </div>
 """
 
+# 日夜切换：Gradio 自己就是用 body.dark 表示暗色
+THEME_TOGGLE_JS = """
+() => {
+  const dark = document.body.classList.toggle('dark');
+  try { localStorage.setItem('theme', dark ? 'dark' : 'light'); } catch (e) {}
+  return null;
+}
+"""
+
+# 刷新后保持上次的选择（在首屏渲染前把 class 补上，避免闪白）
+THEME_HEAD = """
+<script>
+(function () {
+  function apply() {
+    try {
+      if (localStorage.getItem('theme') === 'dark') {
+        document.body.classList.add('dark');
+      }
+    } catch (e) {}
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', apply);
+  } else {
+    apply();
+  }
+  setTimeout(apply, 400);
+})();
+</script>
+"""
+
 # 输出组件的顺序；handler 的返回值必须与它同长同序
 EMPTY = ("", "", "", "", "", None, "", "", None, "", "", None)
 
 # 划词菜单：在 <head> 里注入，等组件出现后绑定。
 # 注意：<textarea> 里的选中内容 window.getSelection() 拿不到，必须用 selectionStart/End。
+STYLE_PATH = Path(__file__).resolve().parent / "styles.css"
+
+
+def _head_html() -> str:
+    """Gradio 6 会把 css_paths 里的规则做容器作用域重写（body/变量会失效），
+    所以样式直接以 <style> 注入 <head>，保持全局作用域。"""
+    try:
+        css = STYLE_PATH.read_text(encoding="utf-8")
+    except OSError:
+        css = ""
+    return f"<style>\n{css}\n</style>\n" + THEME_HEAD
+
+
 def _log(message: str) -> None:
     print(f"[paper-reader] {message}", flush=True)
 
@@ -108,12 +151,22 @@ def _progress_fraction(message: str) -> float:
     return 0.1
 
 
+SHORT_VOICE_NAMES = {
+    "huihui": "慧慧 (SAPI)",
+    "zira": "Zira (English)",
+    "kangkang": "康康 (SAPI)",
+    "yaoyao": "瑶瑶 (SAPI)",
+}
+
+
 def _tts_choices() -> list[tuple[str, str]]:
+    """[(label, value)] — 标签短，值仍是 sapi:<key> / piper:<voice>。"""
     items: list[tuple[str, str]] = []
     for voice in sapi_tts.list_voices():
-        lang = voice.get("lang") or ""
-        items.append((f"SAPI · {voice['name']} ({lang})", f"sapi:{voice['key']}"))
-    items.append(("Piper · zh_CN-huayan-medium", "piper:huayan"))
+        key = voice.get("key", "")
+        label = SHORT_VOICE_NAMES.get(key) or voice["name"].split(" Desktop")[0][:18]
+        items.append((label, f"sapi:{key}"))
+    items.append(("Piper · 花言", "piper:huayan"))
     return items
 
 
@@ -310,6 +363,8 @@ def build_demo(cfg: Config) -> gr.Blocks:
 
     with gr.Blocks(title="paper-reader") as demo:
         gr.HTML(HERO_HTML, container=False, padding=False)
+        theme_button = gr.Button("🌗 日夜模式", elem_id="pr_theme", size="sm")
+        theme_button.click(fn=None, js=THEME_TOGGLE_JS)
 
         doc_state = gr.State(None)
         qa_history = gr.State([])
@@ -343,10 +398,12 @@ def build_demo(cfg: Config) -> gr.Blocks:
                     file_count="single",
                     file_types=ALLOWED_SUFFIXES,
                     type="filepath",
-                    height=150,
+                    height=170,
+                    elem_id="pr_upload",
                 )
                 tts_picker = gr.Dropdown(
                     label="朗读引擎 / 音色",
+                    elem_id="pr_tts",
                     choices=list(zip([label for label, _v in tts_items], [v for _l, v in tts_items])),
                     value=tts_items[0][1] if tts_items else "sapi:huihui",
                     interactive=True,
@@ -374,7 +431,7 @@ def build_demo(cfg: Config) -> gr.Blocks:
                     lines=9,
                     interactive=False,
                 )
-                with gr.Accordion("结构大纲", open=True):
+                with gr.Accordion("结构大纲", open=False):
                     outline_box = gr.Markdown("")
                 keys = gr.Markdown("")
                 markdown = gr.Textbox(
@@ -499,8 +556,8 @@ def main() -> int:
             radius_size=gr.themes.sizes.radius_lg,
             spacing_size=gr.themes.sizes.spacing_lg,
         ),
-        css_paths=[Path(__file__).resolve().parent / "styles.css"],
         allowed_paths=[cfg.audio_dir],
+        head=_head_html(),
         ssr_mode=False,
         footer_links=[],
         quiet=False,
