@@ -52,6 +52,9 @@ paper-reader/
 │   ├── lib/doc-cache.js      ← docId → 全文（进程内，最多 8 篇）
 │   ├── python/omnilector_bridge.py
 │   └── locale/ docs/ icon.svg
+├── gui/                      ← 独立本地 WebUI（不依赖 DSH）
+│   ├── app.py                ← Gradio 界面：上传 / 一键总结 / 文本 / 音频
+│   └── pipeline.py           ← 纯标准库管线（解析→摘要→朗读）
 ├── scripts/
 │   ├── phase0_check.ps1      ← 全环境体检
 │   ├── install_omnilector.ps1← 安装 Python 依赖（已跑过）
@@ -65,7 +68,7 @@ paper-reader/
 │   ├── inspect_paragraphs.py ← 看某篇论文的段落切分
 │   └── inspect_audio.py      ← 看 wav 格式与时长
 ├── samples/                  ← 自测样例（docx / 文字 PDF / 扫描 PDF / png / txt）
-├── docs/                     ← PHASE0..4、TTS_UPGRADE、GIT_SETUP
+├── docs/                     ← PHASE0..5、TTS_UPGRADE、GIT_SETUP
 └── logs/                     ← 安装与演练日志（不入库）
 ```
 
@@ -110,23 +113,26 @@ $env:OLLAMA_MODELS="D:\Ollama"
 > 起好后 `ps` 应显示 `100% GPU`。`CONTEXT` 可能显示 8192（Ollama 会按显存自动选），
 > 只要不是 32768、`PROCESSOR` 不是 `CPU/GPU` 混合即可。
 
-### 3.3 Piper
+### 3.3 语音（两条引擎，可切换）
 
-- 可执行：`D:\piper_windows_amd64\piper\piper.exe`（较旧的 0.0.x 引擎，只支持单码位音素）
-- 音色：`zh_CN-huayan-medium.onnx`（22050 Hz / 单声道 / 16-bit），同目录还放了 `chaowen`、`xiao_ya` 两个备选
+| 引擎 | 音色 | 依赖 | 特点 |
+|---|---|---|---|
+| **SAPI（默认）** | Microsoft Huihui（zh-CN）/ Zira（en-US） | `pip install pyttsx3` | 中英混读准确、合成 0.3 s、零下载；韵律较平 |
+| Piper | `zh_CN-huayan-medium` | 本地 `piper.exe` + onnx | 中文更自然；念不了英文（会丢弃） |
+
+- 可执行/模型：`D:\piper_windows_amd64\piper\`（`piper.exe`、`zh_CN-huayan-medium.onnx`，同目录还有 chaowen/xiao_ya 备选）
 - 输出目录：`D:\paper-reader-audio\`（可在 patch 里改）
-- **朗读前会做文本预处理**（`plugin/lib/tts-text.js`）：去 Markdown、术语中文化（Transformer→变换器、BLEU→布鲁）、
-  公式与单位口语化（`O(n)→线性复杂度`、`7B→7十亿`、`8GB→吉字节`）、未收录英文丢弃、按句切分、上限 900 字
-- 语速与停顿：`lengthScale=1.02`、`sentenceSilence=0.35`（比默认更慢、句间更明显）
-- 单独试听（不跑模型、不跑 DSH）：
+- **朗读前会做文本预处理**（`plugin/lib/tts-text.js` 与 `gui/pipeline.py`）：去 Markdown、术语中文化、公式与单位口语化（`O(n)→线性复杂度`、`7B→7十亿`）、按句切分、上限 900 字；SAPI 保留英文原词，Piper 丢弃
+- WebUI 左侧有「朗读引擎 / 音色」下拉框，可当场 A/B
+- 单独试听：
 
 ```powershell
+python gui\sapi_tts.py          # 列出系统语音 + 自检
+python scripts\ab_tts.py        # 同一段文字，SAPI vs Piper 各一份
 node scripts\tts_preview.mjs --file samples\summary_sample.txt --voices huayan
-powershell -ExecutionPolicy Bypass -File scripts\preview_windows_tts.ps1 -TextFile samples\summary_sample.txt
 ```
 
-> `chaowen` / `xiao_ya` 需要 piper ≥ 1.2（多字符音素），旧引擎加载会崩（退出码 3221226505）。
-> 升级办法与参数差异见 `docs/TTS_UPGRADE.md` §4。
+> 「晓晓 / 云希」是在线神经音色，本机没有且需要联网，离线前提下用不了；详见 `docs/TTS_UPGRADE.md` §7。
 
 ---
 
@@ -141,6 +147,8 @@ powershell -ExecutionPolicy Bypass -File scripts\preview_windows_tts.ps1 -TextFi
 | `PAPER_READER_PIPER_EXE` | 可选 | `piper.exe` 路径；不设则用默认 |
 | `PAPER_READER_PIPER_VOICE` | 可选 | `.onnx` 音色路径；不设则用 `huayan` |
 | `PAPER_READER_AUDIO_DIR` | 可选 | wav 输出目录；不设则用 `D:\paper-reader-audio` |
+| `PAPER_READER_TTS_ENGINE` | 可选 | `sapi`（默认）或 `piper` |
+| `PAPER_READER_SAPI_VOICE` | 可选 | `huihui`（默认）或 `zira` |
 
 改完 Ollama 相关变量后必须**重启 Ollama 进程**才生效。
 `PAPER_READER_*` 在插件激活时读取，改完要在 Plugins 里重载插件。
@@ -210,6 +218,27 @@ powershell -ExecutionPolicy Bypass -File scripts\preview_windows_tts.ps1 -TextFi
 - **聊天本身仍然走云端**：DSH 的对话回合需要联网；断网时聊天框用不了，请改用第 6 节的离线脚本。
   只有"解析 / 翻译 / 摘要 / 语音"这些**工具调用**是本地的。
 - **一次一篇**：不做跨文档对比；要读第二篇就再 `ingest_document` 一次（旧的仍可凭 `docId` 访问，直到被淘汰）。
+
+---
+
+## 5.5 独立 WebUI（不依赖 DSH）
+
+不想开 DSH 时，用本地网页版：
+
+```powershell
+# 一次性安装（直连 PyPI 会很慢，用镜像）
+python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn gradio
+
+cd C:\Users\skk\Documents\deepseek-harness\default-workspace\paper-reader
+python gui\app.py                 # 自动打开 http://127.0.0.1:7860
+```
+
+界面：顶部「论文内搜索」（关键词高亮）与「智能问答」（基于原文回答并标注段号），两者结果各自独立显示；左侧上传 PDF/Word/图片 + 朗读引擎 + 「一键总结」+ 进度 + 音频播放；右侧导览摘要、**结构大纲（折叠面板）**、关键句、Markdown 原文；原文里划选文字可「翻译 / 解释」；底部「导出 Markdown 笔记」把标题、摘要、结构大纲、关键句、问答记录打包成 .md 下载。
+
+- 只监听 `127.0.0.1`，`share=False`，Gradio 遥测已关闭，`ssr_mode=False`（不需要 Node）；
+- 解析直接调用插件自己的 `plugin/python/omnilector_bridge.py`，摘要/朗读逻辑移植在 `gui/pipeline.py`；
+- **注意**：`plugin/lib/*.js` 与 `gui/pipeline.py` 是同一套 prompt 的两份实现，改一处要同步另一处；
+- 详见 [docs/PHASE5.md](docs/PHASE5.md)。
 
 ---
 

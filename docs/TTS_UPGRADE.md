@@ -100,8 +100,73 @@ python scripts\tts_preview.mjs --file samples\summary_sample.txt --voices chaowe
 
 三个文件都在 `D:\paper-reader-audio\`。改造后更慢是因为句间停顿变长、不再抢读。
 
-## 6. 已知残留
+## 7. 换成 Windows 原生 SAPI（Phase 5 追加）
+
+### 7.1 系统里到底有哪些音色（实测）
+
+| 接口 | 音色 | 说明 |
+|---|---|---|
+| SAPI5（`pyttsx3` 能看到的） | **Microsoft Huihui**（zh-CN，女） | 当前默认 |
+| SAPI5 | Microsoft Zira（en-US，女） | 英文可用 |
+| OneCore（注册表 / WinRT） | Huihui、**Kangkang**（男）、**Yaoyao**（女） | `pyttsx3` 看不到，需要 WinRT |
+| 云音色 | ~~Xiaoxiao~~、~~Yunxi~~ | **本机没有，而且是在线神经音色**，装了也要联网，违反离线约束 |
+
+结论：**「晓晓 / 云希」在离线前提下用不了**。本机可用的最高质量中文离线音色就是 Huihui（Windows 2013 年代的自然度）。
+想用 Kangkang/Yaoyao 需要走 WinRT（`Windows.Media.SpeechSynthesis`），本次未接入。
+
+### 7.2 改动
+
+```
+gui/sapi_tts.py    新增：列出 SAPI 语音、合成 wav（pyttsx3 优先，System.Speech 兜底）
+gui/pipeline.py    Config 增加 tts_engine / sapi_voice / sapi_rate；synthesize() 按引擎分发
+gui/app.py         「朗读引擎 / 音色」下拉框：SAPI·Huihui / SAPI·Zira / Piper·huayan
+```
+
+依赖：`pip install pyttsx3`（会带上 `pywin32`、`comtypes`）。
+兜底：`pyttsx3` 抛错时自动改用 PowerShell 的 `System.Speech` 再合成一次，两条路都失败才抛异常。
+
+### 7.3 文本处理差异
+
+- **SAPI**：`keep_latin=True` —— 英文单词原样保留（Huihui 念 Transformer 是英文发音），仍然做 Markdown 清理、单位口语化、按句切分；
+- **Piper**：`keep_latin=False` —— 词表外的英文丢弃（中文音色念不了）。
+
+### 7.4 实测（同一段 358 字摘要）
+
+| 引擎 / 参数 | 音频时长 | 大小 | 合成耗时 | 英文处理 |
+|---|---|---|---|---|
+| SAPI Huihui @170 | 81.9 s | 3527 KB | 0.26 s | 念英文 |
+| **SAPI Huihui @200（默认）** | **65.9 s** | 2837 KB | 0.26 s | 念英文 |
+| SAPI Huihui @220 | 59.1 s | 2544 KB | 0.26 s | 念英文 |
+| Piper huayan | 66.2 s | 2852 KB | 5 s | 丢弃英文 |
+
+`rate=200` 与 Piper 的节奏基本一致，所以定为默认值。
+
+WebUI 端到端（`gradio_client`，选 SAPI）：
+`status ✅` / `audio_info：🔊 37.7 秒 · sapi · Microsoft Huihui Desktop · D:\paper-reader-audio\...wav` /
+搜索与问答仍 `RESULT: PASS`。
+
+### 7.5 客观评价（不吹）
+
+- SAPI 的优势是**中英混读准确**、零下载、合成快（0.26 s）；
+- 劣势是**韵律更平**，长句断得比 Piper 生硬 —— 它本来就是 2013 年的拼接式语音；
+- 想要"晓晓"那种自然度，只能走在线神经音色（违反离线）或本地大模型 TTS（ChatTTS 等，显存/许可证不允许）。
+
+所以现在**两个引擎都留着**，下拉框里随时切换：纯中文听感选 Piper，含大量英文术语选 SAPI。
+
+### 7.6 相关命令
+
+```powershell
+python -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn pyttsx3
+python gui\sapi_tts.py          # 列出语音 + 自检合成
+python scripts\ab_tts.py        # 同一段文字，SAPI vs Piper 各出一份
+```
+
+环境变量：`PAPER_READER_TTS_ENGINE=sapi|piper`、`PAPER_READER_SAPI_VOICE=huihui|zira`。
+
+## 8. 已知残留
 
 - huayan 音色本身的上限改不了：音色偏"播报"，情绪平淡。
-- 词表外的英文会被**丢弃**（默认策略）。想保留就设 `latinPolicy: keep`（会读得怪）或往 `glossary` 里加词。
+- 词表外的英文会被**丢弃**（Piper 默认策略）。想保留就设 `latinPolicy: keep`（会读得怪）或往 `glossary` 里加词；
+  SAPI 引擎不走这条规则，英文原样朗读。
 - 数字读法依赖音色自带规则，`28.4` 可能读成"二十八点四"或"二八点四"，未做数字转汉字。
+- 本机 SAPI 只有 Huihui / Zira 两个音色；Kangkang / Yaoyao（OneCore）需要 WinRT 才能用，未接入。
