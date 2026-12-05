@@ -233,7 +233,13 @@ cd C:\Users\skk\Documents\deepseek-harness\default-workspace\paper-reader
 python gui\app.py                 # 自动打开 http://127.0.0.1:7860
 ```
 
-界面：顶部「论文内搜索」（关键词高亮）与「智能问答」（基于原文回答并标注段号），两者结果各自独立显示；左侧上传 PDF/Word/图片 + 朗读引擎 + 「一键总结」+ 进度 + 音频播放；右侧导览摘要、**结构大纲（折叠面板）**、关键句、Markdown 原文；原文里划选文字可「翻译 / 解释」；底部「导出 Markdown 笔记」把标题、摘要、结构大纲、关键句、问答记录打包成 .md 下载。
+界面：顶部 hero 卡片 → 检索 / 问答 Tabs → 左栏（上传、朗读引擎、一键总结、状态、音频）占 1/3，右栏（摘要、结构大纲、关键句、原文、划词面板）占 2/3 → 底部导出卡片。深色/浅色模式跟随系统。
+
+| 浅色 | 深色 |
+|---|---|
+| ![light](docs/screenshots/ui-light.png) | ![dark](docs/screenshots/ui-dark.png) |
+
+功能：关键词检索（高亮）、基于原文的智能问答（带段号引用）、结构大纲、划词翻译/解释、Markdown 笔记导出。
 
 - 只监听 `127.0.0.1`，`share=False`，Gradio 遥测已关闭，`ssr_mode=False`（不需要 Node）；
 - 解析直接调用插件自己的 `plugin/python/omnilector_bridge.py`，摘要/朗读逻辑移植在 `gui/pipeline.py`；

@@ -267,6 +267,29 @@ Gradio **没有**"选中文本"事件（`gr.Textbox.select` 是组件获得焦�
 已验证：脚本语法 `node --check` 通过、页面 200 且响应里包含该脚本与 `md_box`、服务端 stderr 为空。
 真实鼠标划选仍需要你在浏览器里点一次确认（本环境没有浏览器自动化）。
 
+## 5.8 UI 改版（Phase 7：视觉与排版）
+
+| 改动 | 说明 |
+|---|---|
+| 顶部 hero 卡片 | `gr.HTML` 渲染：`LOCAL · OFFLINE` 胶囊 + 标题 + 一句话说明 + 模型/端点/引擎小字 |
+| 两栏比例 | 左 `#pr_left` 固定 360px（scale=1），右 `#pr_right` 自适应（scale=2）→ 实测 360 : 954 |
+| 检索 / 问答 | 合并为同一张卡片里的 `gr.Tabs`，各自有输入框和按钮，回车即提交 |
+| 主题 | `gr.themes.Soft(primary_hue=blue, neutral_hue=slate, radius_size=lg, spacing_size=lg)` |
+| 自定义 CSS | `gui/styles.css`，通过 `launch(css_paths=[...])` 引入 |
+| 按钮 | 「一键总结」深蓝渐变 + 悬浮阴影；「提问」同色系；「搜索」为描边次要按钮 |
+| 状态 / 音频 | 状态栏透明无边框；音频块用浅色卡片底 + 圆角 |
+
+配色用 CSS 变量定义了两套（`:root` / `.dark`），跟随系统深色模式；Gradio 的原生灰色容器
+（`main.contain`、`.styler`）都被覆写成透明，避免"卡片里套卡片"。
+
+截图（真实页面，无头 Edge 1600×1250 拍摄）：
+
+| 浅色 | 深色 |
+|---|---|
+| ![light](screenshots/ui-light.png) | ![dark](screenshots/ui-dark.png) |
+
+> 这两张图是改版后的实际渲染结果，不是设计稿。改完后 `RESULT: PASS`（摘要 / 检索 / 问答 / 导出全部正常）。
+
 ## 6. Gradio 6 的坑（已适配）
 
 本机装的是 Gradio **6.33.0**，与网上多数 4/5 版教程有出入：

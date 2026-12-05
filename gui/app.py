@@ -39,15 +39,13 @@ from pipeline import Config, run_pipeline, wav_seconds  # noqa: E402
 
 ALLOWED_SUFFIXES = [".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"]
 
-INTRO = """
-### 单篇论文阅读助手（本地）
-上传一篇论文 → 点「一键总结」→ 得到中文导览摘要、关键句和一段可播放的朗读音频。
-解析完成后：顶部可做关键词检索与智能问答；在「抽取的 Markdown 原文」里**选中任意文字**，会浮出「翻译 / 解释」小按钮；底部可导出 Markdown 笔记。
-
-- 解析：本机 Python + omnilector（支持 Word / 文字版 PDF / 扫描版 PDF / 图片）
-- 摘要 / 问答 / 划词：本机 Ollama `qwen2.5:7b`（单次提示 ≤ 2000 token）
-- 朗读：本机 SAPI（默认）或 Piper
-- **全程离线**，服务只监听 `127.0.0.1`
+HERO_HTML = """
+<div class="pr-hero">
+  <div class="pr-hero-badge">Local · Offline</div>
+  <h1>paper-reader</h1>
+  <p>上传一篇论文，得到中文导览摘要、结构大纲、关键句与朗读；支持全文检索、基于原文的问答、划词翻译和笔记导出。</p>
+  <div class="pr-hero-meta">qwen2.5:7b · 127.0.0.1:11434 · SAPI / Piper · 全部在本机完成</div>
+</div>
 """
 
 # 输出组件的顺序；handler 的返回值必须与它同长同序
@@ -55,108 +53,6 @@ EMPTY = ("", "", "", "", "", None, "", "", None, "", "", None)
 
 # 划词菜单：在 <head> 里注入，等组件出现后绑定。
 # 注意：<textarea> 里的选中内容 window.getSelection() 拿不到，必须用 selectionStart/End。
-SELECTION_HTML = """
-<script>
-(function () {
-  if (window.__prSelectionInstalled) { return; }
-  window.__prSelectionInstalled = true;
-
-  function findArea() {
-    var root = document.getElementById('md_box');
-    return root ? root.querySelector('textarea') : null;
-  }
-
-  function hideMenu() {
-    var menu = document.getElementById('pr-sel-menu');
-    if (menu) { menu.remove(); }
-  }
-
-  function submit(buttonId, text) {
-    var box = document.querySelector('#sel_text textarea');
-    if (!box) { console.warn('[paper-reader] sel_text not found'); return; }
-    var setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
-    setter.call(box, text);
-    box.dispatchEvent(new Event('input', { bubbles: true }));
-    box.dispatchEvent(new Event('change', { bubbles: true }));
-    setTimeout(function () {
-      var btn = document.getElementById(buttonId);
-      if (btn) { btn.click(); } else { console.warn('[paper-reader] button not found: ' + buttonId); }
-    }, 80);
-  }
-
-  function makeButton(label, buttonId, text) {
-    var b = document.createElement('button');
-    b.textContent = label;
-    b.style.cssText = 'all:unset;cursor:pointer;padding:4px 10px;border-radius:6px;' +
-      'background:#4c6ef5;color:#fff;font-size:13px;line-height:18px;';
-    b.onmousedown = function (event) { event.preventDefault(); event.stopPropagation(); };
-    b.onclick = function (event) {
-      event.preventDefault(); event.stopPropagation();
-      hideMenu(); submit(buttonId, text);
-    };
-    return b;
-  }
-
-  function showMenu(x, y, text) {
-    hideMenu();
-    var menu = document.createElement('div');
-    menu.id = 'pr-sel-menu';
-    menu.style.cssText = 'position:fixed;z-index:99999;display:flex;gap:6px;padding:6px;' +
-      'background:#1f2430;border:1px solid #3a4256;border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.45)';
-    menu.appendChild(makeButton('翻译', 'btn_translate', text));
-    menu.appendChild(makeButton('解释', 'btn_explain', text));
-    document.body.appendChild(menu);
-    menu.style.left = Math.min(x, window.innerWidth - 150) + 'px';
-    menu.style.top = Math.min(y + 14, window.innerHeight - 60) + 'px';
-  }
-
-  function currentSelection(area) {
-    try {
-      if (area.selectionEnd > area.selectionStart) {
-        return area.value.slice(area.selectionStart, area.selectionEnd).trim();
-      }
-    } catch (e) { /* ignore */ }
-    var sel = window.getSelection();
-    return sel ? sel.toString().trim() : '';
-  }
-
-  function onMouseUp(event) {
-    var area = findArea();
-    if (!area) { return; }
-    if (event.target !== area && !area.contains(event.target)) { return; }
-    setTimeout(function () {
-      var text = currentSelection(area);
-      if (!text || text.length < 2) { hideMenu(); return; }
-      showMenu(event.clientX, event.clientY, text);
-    }, 10);
-  }
-
-  function install() {
-    var area = findArea();
-    if (!area) { return false; }
-    if (area.__prBound) { return true; }
-    area.__prBound = true;
-    area.addEventListener('mouseup', onMouseUp);
-    window.addEventListener('scroll', hideMenu, true);
-    document.addEventListener('mousedown', function (event) {
-      if (event.target && event.target.closest && event.target.closest('#pr-sel-menu')) { return; }
-      hideMenu();
-    });
-    console.log('[paper-reader] selection menu installed');
-    return true;
-  }
-
-  if (!install()) {
-    var timer = setInterval(function () {
-      if (install()) { clearInterval(timer); }
-    }, 500);
-    setTimeout(function () { clearInterval(timer); }, 60000);
-  }
-})();
-</script>
-"""
-
-
 def _log(message: str) -> None:
     print(f"[paper-reader] {message}", flush=True)
 
@@ -354,18 +250,6 @@ def make_qa_handler(cfg: Config):
     return handler
 
 
-def make_router(cfg: Config):
-    def handler(query, state):
-        if paper_qa.looks_like_question(query):
-            _log("router: question -> qa")
-            block, _record = _qa_markdown(query, state, cfg)
-            return "", block
-        _log("router: -> keyword search")
-        return _search(query, state), ""
-
-    return handler
-
-
 def make_selection_handler(cfg: Config, kind: str):
     def handler(selection: str) -> str:
         text = (selection or "").strip()
@@ -418,79 +302,104 @@ def build_demo(cfg: Config) -> gr.Blocks:
     summarize_handler = make_handler(cfg)
     search_handler = make_search_handler()
     qa_handler = make_qa_handler(cfg)
-    router = make_router(cfg)
     translate_handler = make_selection_handler(cfg, "translate")
     explain_handler = make_selection_handler(cfg, "explain")
     export_handler = make_export_handler()
 
-    with gr.Blocks(title="paper-reader 本地版") as demo:
-        gr.Markdown(INTRO)
+    tts_items = _tts_choices()
+
+    with gr.Blocks(title="paper-reader") as demo:
+        gr.HTML(HERO_HTML, container=False, padding=False)
 
         doc_state = gr.State(None)
         qa_history = gr.State([])
-        tts_items = _tts_choices()
-        tts_values = [value for _label, value in tts_items]
 
-        with gr.Row():
-            query = gr.Textbox(
-                label="论文内搜索 / 提问",
-                placeholder="关键词：Transformer　｜　提问：这篇论文的方法有什么局限性？",
-                scale=5,
-            )
-            search_button = gr.Button("搜索", scale=1, variant="secondary")
-            qa_button = gr.Button("智能问答", scale=1, variant="secondary")
+        with gr.Group(elem_id="pr_tools_card"):
+            with gr.Tabs(elem_id="pr_tools"):
+                with gr.Tab("关键词检索"):
+                    with gr.Row():
+                        search_query = gr.Textbox(
+                            show_label=False,
+                            placeholder="输入关键词，例如 Transformer / attention / 局限",
+                            scale=6,
+                        )
+                        search_button = gr.Button("搜索", scale=1, variant="secondary", elem_id="pr_search")
+                    search_results = gr.HTML("")
+                with gr.Tab("智能问答"):
+                    with gr.Row():
+                        qa_query = gr.Textbox(
+                            show_label=False,
+                            placeholder="提出一个问题，例如：这篇论文的方法有什么局限性？",
+                            scale=6,
+                        )
+                        qa_button = gr.Button("提问", scale=1, variant="primary", elem_id="pr_qa")
+                    qa_answer = gr.Markdown("")
 
-        search_results = gr.HTML("")
-        qa_answer = gr.Markdown("")
-
-        with gr.Row():
-            with gr.Column(scale=2, min_width=320):
+        with gr.Row(equal_height=False, elem_id="pr_main"):
+            with gr.Column(scale=1, min_width=360, elem_id="pr_left", elem_classes=["pr-card"]):
+                gr.Markdown("#### 导入与朗读")
                 upload = gr.File(
                     label="论文文件（PDF / Word / 图片）",
                     file_count="single",
                     file_types=ALLOWED_SUFFIXES,
                     type="filepath",
+                    height=150,
                 )
                 tts_picker = gr.Dropdown(
                     label="朗读引擎 / 音色",
-                    choices=list(zip([label for label, _v in tts_items], tts_values)),
-                    value=tts_values[0] if tts_values else "sapi:huihui",
+                    choices=list(zip([label for label, _v in tts_items], [v for _l, v in tts_items])),
+                    value=tts_items[0][1] if tts_items else "sapi:huihui",
                     interactive=True,
                 )
-                run_button = gr.Button("一键总结", variant="primary", size="lg")
-                status = gr.Textbox(label="状态", interactive=False, lines=3)
-                audio = gr.Audio(label="朗读（导览摘要）", type="filepath", interactive=False)
+                run_button = gr.Button("一键总结", size="lg", elem_id="pr_run")
+                status = gr.Textbox(
+                    value="等待上传…",
+                    show_label=False,
+                    interactive=False,
+                    lines=2,
+                    elem_id="pr_status",
+                )
+                audio = gr.Audio(
+                    label="朗读（导览摘要）",
+                    type="filepath",
+                    interactive=False,
+                    elem_id="pr_audio",
+                )
                 audio_info = gr.Markdown("")
                 stats = gr.Markdown("")
 
-            with gr.Column(scale=3, min_width=420):
-                summary = gr.Textbox(label="导览摘要（300–500 字）", lines=10, interactive=False)
+            with gr.Column(scale=2, min_width=560, elem_id="pr_right", elem_classes=["pr-card"]):
+                summary = gr.Textbox(
+                    label="导览摘要（300–500 字）",
+                    lines=9,
+                    interactive=False,
+                )
                 with gr.Accordion("结构大纲", open=True):
                     outline_box = gr.Markdown("")
                 keys = gr.Markdown("")
                 markdown = gr.Textbox(
-                    label="抽取的 Markdown 原文（选中文字可翻译/解释）",
-                    lines=14,
+                    label="原文 Markdown（复制片段可做翻译 / 解释）",
+                    lines=16,
                     interactive=False,
                     elem_id="md_box",
                 )
-
-                with gr.Accordion("划词翻译 / 解释", open=True):
+                with gr.Accordion("划词翻译 / 解释", open=False):
                     selection = gr.Textbox(
-                        label="选中的文字（也可手动粘贴）",
+                        label="选中的文字（Ctrl+V 粘贴到这里）",
                         lines=2,
                         elem_id="sel_text",
-                        placeholder="在上面的原文里用鼠标划选一段，会浮出按钮；或直接粘贴到此处",
+                        placeholder="从上面的原文复制一段粘贴进来，或直接手输",
                     )
                     with gr.Row():
                         translate_button = gr.Button("翻译", elem_id="btn_translate")
                         explain_button = gr.Button("解释", elem_id="btn_explain")
                     selection_result = gr.Markdown("")
 
-        with gr.Row():
-            export_button = gr.Button("导出 Markdown 笔记", variant="secondary")
-            download_button = gr.DownloadButton("下载 .md", visible=False, variant="primary")
-            export_status = gr.Markdown("", scale=3)
+        with gr.Group(elem_id="pr_export_card"):
+            with gr.Row():
+                export_button = gr.Button("导出 Markdown 笔记", variant="secondary")
+                download_button = gr.DownloadButton("下载 .md", visible=False, variant="primary")
+                export_status = gr.Markdown("", scale=3)
 
         gr.Markdown(
             f"<sub>模型 `{cfg.model}` · 端点 `{cfg.base_url}` · "
@@ -520,17 +429,27 @@ def build_demo(cfg: Config) -> gr.Blocks:
 
         search_button.click(
             fn=search_handler,
-            inputs=[query, doc_state],
+            inputs=[search_query, doc_state],
             outputs=[search_results, qa_answer],
             api_name="search",
         )
+        search_query.submit(
+            fn=search_handler,
+            inputs=[search_query, doc_state],
+            outputs=[search_results, qa_answer],
+        )
+
         qa_button.click(
             fn=qa_handler,
-            inputs=[query, doc_state, qa_history],
+            inputs=[qa_query, doc_state, qa_history],
             outputs=[search_results, qa_answer, qa_history],
             api_name="qa",
         )
-        query.submit(fn=router, inputs=[query, doc_state], outputs=[search_results, qa_answer])
+        qa_query.submit(
+            fn=qa_handler,
+            inputs=[qa_query, doc_state, qa_history],
+            outputs=[search_results, qa_answer, qa_history],
+        )
 
         translate_button.click(fn=translate_handler, inputs=[selection], outputs=[selection_result])
         explain_button.click(fn=explain_handler, inputs=[selection], outputs=[selection_result])
@@ -574,10 +493,14 @@ def main() -> int:
         server_port=args.port,
         inbrowser=not args.no_browser,
         share=False,
-        theme=gr.themes.Soft(),
+        theme=gr.themes.Soft(
+            primary_hue=gr.themes.colors.blue,
+            neutral_hue=gr.themes.colors.slate,
+            radius_size=gr.themes.sizes.radius_lg,
+            spacing_size=gr.themes.sizes.spacing_lg,
+        ),
+        css_paths=[Path(__file__).resolve().parent / "styles.css"],
         allowed_paths=[cfg.audio_dir],
-        # 划词浮层：注入到 <head>，脚本自己等组件出现再绑定
-        head=SELECTION_HTML,
         ssr_mode=False,
         footer_links=[],
         quiet=False,
