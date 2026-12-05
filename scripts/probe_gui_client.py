@@ -19,7 +19,8 @@ print("endpoints:", sorted(client.view_api(return_format="dict")["named_endpoint
 print("\n[1] summarize (SAPI Huihui) ...")
 result = client.predict(handle_file(str(sample)), "sapi:huihui", api_name="/summarize")
 print("status:", result[0], "| summary chars:", len(result[2] or ""))
-print("audio_info:", str(result[6])[:160])
+print("outline lines:", len((result[3] or "").splitlines()))
+print("audio_info:", str(result[7])[:150])
 
 print("\n[2] search 'Transformer' ...")
 html = str(client.predict("Transformer", api_name="/search"))
