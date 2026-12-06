@@ -47,3 +47,7 @@ dist/
 __pycache__/
 .venv/
 logs/
+build-debug/
+dist-debug/
+buildtest/
+build_debug_log.txt
