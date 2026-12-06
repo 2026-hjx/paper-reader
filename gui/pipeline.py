@@ -59,6 +59,34 @@ BRIDGE = resource_file("plugin/python/omnilector_bridge.py")
 CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
+# 公式 OCR 乱码清洗：韩文（Hangul）与日文（假名）区间。
+# 不含希腊字母 \u0370-\u03ff 和中文标点 \u3000-\u303f，α/β 和 。、，都会保留。
+GARBAGE_RE = re.compile(
+    "["
+    "\u1100-\u11ff"  # Hangul Jamo
+    "\u3040-\u309f"  # Hiragana
+    "\u30a0-\u30ff"  # Katakana
+    "\u3130-\u318f"  # Hangul Compatibility Jamo
+    "\u31f0-\u31ff"  # Katakana Phonetic Extensions
+    "\ua960-\ua97f"  # Hangul Jamo Extended-A
+    "\uac00-\ud7af"  # Hangul Syllables
+    "\ud7b0-\ud7ff"  # Hangul Jamo Extended-B
+    "\uff66-\uff9d"  # Halfwidth Katakana
+    "\uffa0-\uffdc"  # Halfwidth Hangul
+    "]+"
+)
+MATH_PLACEHOLDER = "[数学公式]"
+
+
+def scrub_math_garbage(text: str) -> str:
+    """清掉公式误识别出的韩文/日文；连续 4 个以上替换成 [数学公式]。"""
+
+    def replace(match: "re.Match[str]") -> str:
+        return MATH_PLACEHOLDER if len(match.group(0)) > 3 else ""
+
+    cleaned = GARBAGE_RE.sub(replace, text or "")
+    return re.sub(r"(?:\[数学公式\]){2,}", MATH_PLACEHOLDER, cleaned)
+
 # 冻结成 GUI 程序后没有控制台；子进程（python.exe / piper.exe / powershell）
 # 是控制台程序，不显式关掉窗口就会在屏幕上闪黑框。
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -175,6 +203,10 @@ class Config:
     audio_dir: str = field(
         default_factory=lambda: _env("PAPER_READER_AUDIO_DIR", r"D:\paper-reader-audio")
     )
+    # 从 PDF 提取的图表缓存目录；<docId> 子目录由 bridge 生成
+    images_dir: str = field(
+        default_factory=lambda: _env("PAPER_READER_IMAGES_DIR", r"D:\paper-reader-audio\images")
+    )
     piper_timeout: int = 120
     length_scale: float = 1.02
     sentence_silence: float = 0.35
@@ -289,26 +321,54 @@ def chat(cfg: Config, messages: list[dict], max_tokens: int | None = None) -> di
 
 # ---------------------------------------------------------------- ingest
 
+# 解析总超时；超时 subprocess.run 会自动 kill 子进程
+INGEST_TIMEOUT = 90
 
-def ingest(path: str, cfg: Config, languages: str = "zh", max_pages: int = 80) -> dict:
+# 正文/段落上限：几十万字直接喂模型会爆显存，超过就截断
+MAX_TEXT_CHARS = 50_000
+
+
+def ingest(
+    path: str,
+    cfg: Config,
+    languages: str = "zh",
+    max_pages: int = 80,
+    extract_images: bool = True,
+    fast_text: bool = False,
+) -> dict:
     target = Path(path)
     if not target.is_file():
         raise RuntimeError(f"找不到文件：{target}")
 
     request = json.dumps(
-        {"path": str(target), "languages": languages, "layout": True, "maxPages": max_pages},
+        {
+            "path": str(target),
+            "languages": languages,
+            "layout": not fast_text,      # 极速模式不跑版面分析
+            "maxPages": max_pages,
+            "imagesDir": cfg.images_dir,
+            "extractImages": bool(extract_images) and not fast_text,
+            "fastText": bool(fast_text),
+        },
         ensure_ascii=False,
     )
     started = time.time()
-    result = subprocess.run(
-        [cfg.python, "-X", "utf8", str(BRIDGE)],
-        input=request,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=600,
-        creationflags=NO_WINDOW,
-    )
+    try:
+        # subprocess.run 在超时时会自己 kill 子进程，再抛 TimeoutExpired
+        result = subprocess.run(
+            [cfg.python, "-X", "utf8", str(BRIDGE)],
+            input=request,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=INGEST_TIMEOUT,
+            creationflags=NO_WINDOW,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(
+            f"解析超时（{INGEST_TIMEOUT} 秒），已终止解析进程。"
+            "复杂图表很吃算力：可以取消勾选「提取论文图表」后重试。"
+        ) from exc
     stdout = (result.stdout or "").strip()
     if not stdout:
         raise RuntimeError(f"解析失败（退出码 {result.returncode}）：{(result.stderr or '')[-600:]}")
@@ -316,6 +376,62 @@ def ingest(path: str, cfg: Config, languages: str = "zh", max_pages: int = 80) -
     if not data.get("ok"):
         error = data.get("error") or {}
         raise RuntimeError(f"{error.get('code', 'INGEST_FAILED')}: {error.get('message', '')}")
+
+    # 防御性清洗：即便 bridge 是旧版（没做清洗），这里也会把公式乱码挡掉。
+    # 注意只替换内容，不删除段落，保证 key_sentences 里的 para_index 仍然对得上。
+    if isinstance(data.get("title"), str):
+        data["title"] = scrub_math_garbage(data["title"]).strip()
+    if isinstance(data.get("markdown"), str):
+        data["markdown"] = scrub_math_garbage(data["markdown"])
+        meta = data.get("meta")
+        if isinstance(meta, dict):
+            meta["chars"] = len(data["markdown"])
+    paragraphs = data.get("paragraphs")
+    if isinstance(paragraphs, list):
+        data["paragraphs"] = [
+            scrub_math_garbage(item) if isinstance(item, str) else item for item in paragraphs
+        ]
+
+    # 图表：只保留真实存在的文件，路径统一成绝对路径（Gradio 需要）
+    raw_images = data.get("images")
+    images: list[str] = []
+    if isinstance(raw_images, list):
+        for item in raw_images:
+            if not isinstance(item, str) or not item:
+                continue
+            candidate = Path(item)
+            if candidate.is_file():
+                images.append(str(candidate.resolve()))
+    data["images"] = images
+
+    # 防显存爆炸：正文超过 5 万字直接截断（段落同步截断，保证 para_index 仍然有效）
+    truncated = False
+    markdown = data.get("markdown")
+    if isinstance(markdown, str) and len(markdown) > MAX_TEXT_CHARS:
+        data["markdown"] = markdown[:MAX_TEXT_CHARS]
+        truncated = True
+
+    paragraphs = data.get("paragraphs")
+    if isinstance(paragraphs, list):
+        kept: list[str] = []
+        total = 0
+        for item in paragraphs:
+            if not isinstance(item, str):
+                continue
+            if kept and total + len(item) > MAX_TEXT_CHARS:
+                truncated = True
+                break
+            kept.append(item)
+            total += len(item)
+        data["paragraphs"] = kept
+
+    data["truncated"] = truncated
+    meta = data.get("meta")
+    if isinstance(meta, dict):
+        meta["truncated"] = truncated
+        if isinstance(data.get("markdown"), str):
+            meta["chars"] = len(data["markdown"])
+
     data["elapsed"] = time.time() - started
     return data
 
@@ -800,7 +916,14 @@ def wav_seconds(path: str) -> float:
         return 0.0
 
 
-def run_pipeline(path: str, cfg: Config, on_progress=None, tts_choice: str | None = None) -> dict:
+def run_pipeline(
+    path: str,
+    cfg: Config,
+    on_progress=None,
+    tts_choice: str | None = None,
+    extract_images: bool = True,
+    fast_text: bool = False,
+) -> dict:
     """Ingest → summarize → speak. Returns everything the UI needs.
 
     tts_choice: "sapi:<voice-key>" or "piper:<voice>" (None = config default).
@@ -817,7 +940,12 @@ def run_pipeline(path: str, cfg: Config, on_progress=None, tts_choice: str | Non
                 voice = tail
 
     report("解析文档（本机 OCR / 版面分析）…")
-    document = ingest(path, cfg)
+    document = ingest(
+        path,
+        cfg,
+        extract_images=extract_images,
+        fast_text=fast_text,
+    )
     report(
         f"解析完成：{document['meta'].get('pages', '?')} 页 · "
         f"{document['meta'].get('chars', 0)} 字 · {len(document['paragraphs'])} 段"
@@ -835,6 +963,8 @@ def run_pipeline(path: str, cfg: Config, on_progress=None, tts_choice: str | Non
         "title": document.get("title") or Path(path).stem,
         "markdown": document.get("markdown", ""),
         "paragraphs": document.get("paragraphs", []),
+        "images": document.get("images", []),
+        "truncated": document.get("truncated", False),
         "stats": document.get("meta", {}),
         "paragraph_count": len(document["paragraphs"]),
         "summary": result["summary"],

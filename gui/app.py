@@ -12,8 +12,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import socket
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -86,7 +88,68 @@ THEME_HEAD = """
 """
 
 # 输出组件的顺序；handler 的返回值必须与它同长同序
-EMPTY = ("", "", "", "", "", None, "", "", None, "", "", None)
+# 顺序：状态、Markdown、摘要、大纲、画廊、空图提示、关键句、音频、统计、音频信息、state、检索、问答、历史
+EMPTY_GALLERY = gr.update(value=[], visible=False)
+EMPTY_HINT = gr.update(value="", visible=False)
+EMPTY = ("", "", "", "", EMPTY_GALLERY, EMPTY_HINT, "", None, "", "", None, "", "", None)
+
+# ---------------------------------------------------------------- safety
+
+MAX_UPLOAD_BYTES = 50 * 1024 * 1024      # 单文件 50 MB
+CLEANUP_MAX_AGE_SECONDS = 24 * 60 * 60   # 只清一天前的缓存
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def _safe_host(host: str) -> str:
+    """永远只绑回环地址，防止同一 Wi-Fi 下别人访问本地 AI。"""
+    if host in LOOPBACK_HOSTS:
+        return host
+    print(f"[warn] 拒绝绑定 {host}，已强制改为 127.0.0.1")
+    return "127.0.0.1"
+
+
+def _purge_older_than(root: Path, max_age_seconds: int) -> int:
+    """删除 root 下超过 max_age_seconds 的条目（不跟随符号链接）。"""
+    if not root.is_dir():
+        return 0
+    resolved = root.resolve()
+    if len(resolved.parts) <= 2:  # 防呆：绝不清理盘符根 / 用户根
+        return 0
+    cutoff = time.time() - max_age_seconds
+    try:
+        entries = list(resolved.iterdir())
+    except OSError:
+        return 0
+    removed = 0
+    for entry in entries:
+        try:
+            if entry.is_symlink():
+                continue
+            if entry.stat().st_mtime >= cutoff:
+                continue
+            if entry.is_dir():
+                shutil.rmtree(entry, ignore_errors=True)
+            else:
+                entry.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    return removed
+
+
+def cleanup_stale_cache(cfg: Config) -> int:
+    """启动时清理 Gradio 上传缓存和图表缓存，防止磁盘被撑爆。"""
+    roots = [
+        Path(os.environ.get("GRADIO_TEMP_DIR") or (Path(tempfile.gettempdir()) / "gradio")),
+        Path(cfg.images_dir),
+    ]
+    removed = 0
+    for root in roots:
+        count = _purge_older_than(root, CLEANUP_MAX_AGE_SECONDS)
+        if count:
+            _log(f"cleanup: removed {count} stale entries from {root}")
+        removed += count
+    return removed
 
 # 划词菜单：在 <head> 里注入，等组件出现后绑定。
 # 注意：<textarea> 里的选中内容 window.getSelection() 拿不到，必须用 selectionStart/End。
@@ -228,6 +291,7 @@ def _stats_markdown(result: dict) -> str:
             f"**{result['title']}**",
             "",
             f"- 页数：{stats.get('pages', '?')} · 类型：{stats.get('kind', '?')} · 字数：{stats.get('chars', 0):,}",
+            f"- 图表：{len(result.get('images') or [])} 张",
             f"- 段落：{result['paragraph_count']} · 摘要分段：{result['chunks']} · 单次提示最大：{result['prompt_max_tokens']} token",
             f"- 摘要长度：{len(result['summary'])} 字 · 耗时：{minutes} 分 {seconds} 秒",
             f"- 音频：{result['audio_bytes'] / 1024:.0f} KB",
@@ -294,16 +358,25 @@ def _tts_choices() -> list[tuple[str, str]]:
 
 
 def make_handler(cfg: Config):
-    def handler(file_path, tts_choice, progress=gr.Progress()):
+    def handler(file_path, tts_choice, extract_images, fast_text, progress=gr.Progress()):
         _log(f"click: file={file_path!r}")
         try:
             path = _resolve_upload(file_path)
             if not path:
-                return ("请先上传一个文件。") + EMPTY[1:]
+                return ("请先上传一个文件。",) + EMPTY[1:]
 
             suffix = Path(path).suffix.lower()
             if suffix not in ALLOWED_SUFFIXES:
                 return (f"不支持的文件类型：{suffix}；支持 {' / '.join(ALLOWED_SUFFIXES)}",) + EMPTY[1:]
+
+            try:
+                size_bytes = Path(path).stat().st_size
+            except OSError:
+                size_bytes = 0
+            if size_bytes > MAX_UPLOAD_BYTES:
+                return (
+                    f"❌ 文件过大：{size_bytes / (1024 * 1024):.1f} MB，上限 50 MB。",
+                ) + EMPTY[1:]
 
             _log(f"start pipeline: {path}")
 
@@ -314,7 +387,14 @@ def make_handler(cfg: Config):
                 except Exception:  # noqa: BLE001
                     pass
 
-            result = run_pipeline(path, cfg, on_progress=on_progress, tts_choice=tts_choice)
+            result = run_pipeline(
+                path,
+                cfg,
+                on_progress=on_progress,
+                tts_choice=tts_choice,
+                extract_images=bool(extract_images),
+                fast_text=bool(fast_text),
+            )
             _log(
                 f"done: summary {len(result['summary'])} chars, "
                 f"audio {result['audio_path']} ({result.get('audio_engine')})"
@@ -340,13 +420,37 @@ def make_handler(cfg: Config):
                 "meta": result.get("stats", {}),
                 "audio_engine": result.get("audio_engine", ""),
                 "audio_voice": result.get("audio_voice", ""),
+                "images": result.get("images", []),
             }
 
+            images = result.get("images") or []
+            gallery_update = gr.update(value=images, visible=bool(images))
+            if images:
+                hint_update = gr.update(value="", visible=False)
+            elif fast_text:
+                hint_update = gr.update(
+                    value="极速纯文本模式：本次未提取图表", visible=True
+                )
+            elif not extract_images:
+                hint_update = gr.update(
+                    value="本次未提取图表（已关闭「提取论文图表」）", visible=True
+                )
+            else:
+                hint_update = gr.update(
+                    value="未检测到重要图表（小于 100×100 的图标已忽略）", visible=True
+                )
+
+            status_text = "✅ 完成"
+            if result.get("truncated"):
+                status_text = "✅ 完成 · ⚠️ 文档过长，仅解析前 5 万字（长文本已截断，总结可能有偏差）"
+
             return (
-                "✅ 完成",
+                status_text,
                 result["markdown"],
                 result["summary"],
                 result.get("outline", "") or "（模型没有给出大纲）",
+                gallery_update,
+                hint_update,
                 key_block,
                 result["audio_path"],
                 _stats_markdown(result),
@@ -360,7 +464,7 @@ def make_handler(cfg: Config):
         except Exception:  # noqa: BLE001
             traceback.print_exc()
             detail = traceback.format_exc(limit=3).strip().splitlines()[-1]
-            return (f"❌ 失败：{detail}\n\n完整堆栈已打印到启动终端。") + EMPTY[1:]
+            return (f"❌ 失败：{detail}\n\n完整堆栈已打印到启动终端。",) + EMPTY[1:]
 
     return handler
 
@@ -441,6 +545,80 @@ def make_selection_handler(cfg: Config, kind: str):
     return handler
 
 
+def _rotate_image_cw(path: str) -> str:
+    """把单张图顺时针转 90°，写成同目录新文件（换文件名可绕开浏览器缓存）。"""
+    from PIL import Image
+
+    source = Path(path)
+    base_stem = source.stem.split("-r90-")[0]
+    with Image.open(source) as image:
+        rotated = image.rotate(-90, expand=True)
+        target = source.with_name(f"{base_stem}-r90-{int(time.time() * 1000)}{source.suffix}")
+        if source.suffix.lower() in (".jpg", ".jpeg") and rotated.mode in ("RGB", "L"):
+            rotated.save(target, quality=95, subsampling=0)
+        else:
+            rotated.save(target)
+    return str(target)
+
+
+def make_rotate_handler():
+    """画廊兜底：整批顺时针 90°，专门救那种本身就是歪的扫描件。"""
+
+    def handler(state):
+        images = list((state or {}).get("images") or [])
+        if not images:
+            return gr.update(), state
+        rotated: list[str] = []
+        for item in images:
+            try:
+                rotated.append(_rotate_image_cw(item))
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                rotated.append(item)
+        updated = {**(state or {}), "images": rotated}
+        _log(f"rotate: {len(rotated)} images +90°")
+        return gr.update(value=rotated, visible=True), updated
+
+    return handler
+
+
+def _mirror_image_lr(path: str) -> str:
+    """把单张图左右翻转，写成同目录新文件（-mir- 标记可绕开浏览器缓存）。"""
+    from PIL import Image, ImageOps
+
+    source = Path(path)
+    base_stem = source.stem.split("-mir-")[0]
+    with Image.open(source) as image:
+        mirrored = ImageOps.mirror(image)
+        target = source.with_name(f"{base_stem}-mir-{int(time.time() * 1000)}{source.suffix}")
+        if source.suffix.lower() in (".jpg", ".jpeg") and mirrored.mode in ("RGB", "L"):
+            mirrored.save(target, quality=95, subsampling=0)
+        else:
+            mirrored.save(target)
+    return str(target)
+
+
+def make_mirror_handler():
+    """画廊兜底：整批左右翻转，救那种带镜像矩阵的 PDF。"""
+
+    def handler(state):
+        images = list((state or {}).get("images") or [])
+        if not images:
+            return gr.update(), state
+        mirrored: list[str] = []
+        for item in images:
+            try:
+                mirrored.append(_mirror_image_lr(item))
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+                mirrored.append(item)
+        updated = {**(state or {}), "images": mirrored}
+        _log(f"mirror: {len(mirrored)} images flipped left-right")
+        return gr.update(value=mirrored, visible=True), updated
+
+    return handler
+
+
 def make_export_handler():
     def handler(state, history):
         if not state or not state.get("summary"):
@@ -478,6 +656,8 @@ def build_demo(cfg: Config) -> gr.Blocks:
     translate_handler = make_selection_handler(cfg, "translate")
     explain_handler = make_selection_handler(cfg, "explain")
     export_handler = make_export_handler()
+    rotate_handler = make_rotate_handler()
+    mirror_handler = make_mirror_handler()
 
     tts_items = _tts_choices()
 
@@ -532,6 +712,19 @@ def build_demo(cfg: Config) -> gr.Blocks:
                     height=118,
                     elem_id="pr_upload",
                 )
+                extract_images = gr.Checkbox(
+                    label="提取论文图表（若卡顿请取消勾选）",
+                    value=False,
+                    info="解析复杂图表极其消耗算力，纯文字阅读可关闭以极速解析",
+                )
+                fast_text = gr.Checkbox(
+                    label="极速纯文本提取（长文/乱码时必选）",
+                    value=False,
+                    info=(
+                        "跳过版面分析与图表提取，只读 PDF 文字层；排版会变粗，但不会卡死。"
+                        "⚠️ 极速模式会丢失排版。长文本极易产生AI幻觉，总结仅供参考，请核对原论文！"
+                    ),
+                )
                 tts_picker = gr.Dropdown(
                     label="朗读引擎 / 音色",
                     elem_id="pr_tts",
@@ -539,7 +732,15 @@ def build_demo(cfg: Config) -> gr.Blocks:
                     value=tts_items[0][1] if tts_items else "sapi:huihui",
                     interactive=True,
                 )
-                run_button = gr.Button("一键总结", size="lg", elem_id="pr_run")
+                with gr.Row():
+                    run_button = gr.Button("一键总结", size="lg", elem_id="pr_run", scale=3)
+                    stop_button = gr.Button(
+                        "停止",
+                        size="lg",
+                        variant="stop",
+                        elem_id="pr_stop",
+                        scale=1,
+                    )
                 status = gr.Textbox(
                     value="等待上传…",
                     show_label=False,
@@ -573,6 +774,32 @@ def build_demo(cfg: Config) -> gr.Blocks:
                 )
                 with gr.Accordion("结构大纲", open=False):
                     outline_box = gr.Markdown("")
+                with gr.Accordion("论文图表（展开查看）", open=False):
+                    with gr.Row():
+                        rotate_images_button = gr.Button(
+                            "↻ 图片倒了？全部顺时针旋转 90°",
+                            size="sm",
+                            elem_id="pr_rotate",
+                            scale=1,
+                        )
+                        mirror_images_button = gr.Button(
+                            "🪞 图片反了？全部左右翻转",
+                            size="sm",
+                            elem_id="pr_mirror",
+                            scale=1,
+                        )
+                    images_gallery = gr.Gallery(
+                        label="点击缩略图查看大图",
+                        show_label=True,
+                        columns=3,
+                        height=400,
+                        object_fit="contain",   # 外框固定大小，图片按原比例缩放，不拉伸
+                        fit_columns=False,      # 少于 3 张时也保持三列，不把单张图拉满整行
+                        allow_preview=True,     # 点击缩略图弹出大图（preview=True 才是轮播模式）
+                        visible=False,
+                        elem_id="pr_gallery",
+                    )
+                    images_hint = gr.Markdown("", visible=False)
                 keys = gr.Markdown("")
                 markdown = gr.Textbox(
                     label="原文 Markdown（复制片段可做翻译 / 解释）",
@@ -603,14 +830,22 @@ def build_demo(cfg: Config) -> gr.Blocks:
             f"音色 `{Path(cfg.piper_voice).name}` · 音频目录 `{cfg.audio_dir}`</sub>"
         )
 
-        run_button.click(
+        gr.Markdown(
+            '<div style="color: #888; font-size: 12px; margin-top: 20px;">'
+            "⚠️ 声明：本地7B模型在处理超长/复杂文本时极易产生AI幻觉，生成内容仅供参考。"
+            "如需精准解析长文本与复杂公式，请期待后续的在线增强版。</div>"
+        )
+
+        summarize_event = run_button.click(
             fn=summarize_handler,
-            inputs=[upload, tts_picker],
+            inputs=[upload, tts_picker, extract_images, fast_text],
             outputs=[
                 status,
                 markdown,
                 summary,
                 outline_box,
+                images_gallery,
+                images_hint,
                 keys,
                 audio,
                 stats,
@@ -622,6 +857,26 @@ def build_demo(cfg: Config) -> gr.Blocks:
             ],
             api_name="summarize",
             show_progress="full",
+        )
+
+        stop_button.click(
+            fn=None,
+            inputs=None,
+            outputs=None,
+            cancels=[summarize_event],
+            queue=False,
+        )
+
+        rotate_images_button.click(
+            fn=rotate_handler,
+            inputs=[doc_state],
+            outputs=[images_gallery, doc_state],
+        )
+
+        mirror_images_button.click(
+            fn=mirror_handler,
+            inputs=[doc_state],
+            outputs=[images_gallery, doc_state],
         )
 
         search_button.click(
@@ -668,8 +923,7 @@ def main() -> int:
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser")
     args = parser.parse_args()
 
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        print(f"[warn] 绑定到 {args.host} 会让局域网可访问；本项目默认只允许回环。")
+    host = _safe_host(args.host)
 
     cfg = Config()
     try:
@@ -686,14 +940,17 @@ def main() -> int:
     print(f"Python：{cfg.python}")
     print(f"语音引擎：{cfg.tts_engine}")
     print(f"音频目录：{cfg.audio_dir}")
+    print(f"图表目录：{cfg.images_dir}")
     print(f"图标：{_favicon_path() or '（未找到，用 Gradio 默认图标）'}")
     Path(cfg.audio_dir).mkdir(parents=True, exist_ok=True)
+    Path(cfg.images_dir).mkdir(parents=True, exist_ok=True)
+    cleanup_stale_cache(cfg)
 
     demo = build_demo(cfg)
     demo.queue(default_concurrency_limit=1)
 
     port = _pick_port(args.port)
-    browser_host = args.host if args.host not in ("0.0.0.0", "::") else "127.0.0.1"
+    browser_host = "127.0.0.1"
     url = f"http://{browser_host}:{port}"
     if port != args.port:
         print(f"[warn] 端口 {args.port} 被占用，改用 {port}")
@@ -703,10 +960,11 @@ def main() -> int:
         threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
 
     demo.launch(
-        server_name=args.host,
+        server_name=host,
         server_port=port,
         inbrowser=False,
         share=False,
+        max_file_size="50mb",
         favicon_path=_favicon_path(),
         theme=gr.themes.Soft(
             primary_hue=gr.themes.colors.blue,
@@ -714,7 +972,7 @@ def main() -> int:
             radius_size=gr.themes.sizes.radius_lg,
             spacing_size=gr.themes.sizes.spacing_lg,
         ),
-        allowed_paths=[cfg.audio_dir],
+        allowed_paths=[cfg.audio_dir, cfg.images_dir],
         head=_head_html(),
         ssr_mode=False,
         footer_links=[],
