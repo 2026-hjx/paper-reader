@@ -393,12 +393,21 @@ def build_demo(cfg: Config) -> gr.Blocks:
         with gr.Row(equal_height=False, elem_id="pr_main"):
             with gr.Column(scale=1, min_width=360, elem_id="pr_left", elem_classes=["pr-card"]):
                 gr.Markdown("#### 导入与朗读")
+                gr.HTML(
+                    '<div class="pr-field">'
+                    '<span class="pr-field-name">论文文件</span>'
+                    '<span class="pr-field-hint">PDF · Word · 图片</span>'
+                    "</div>",
+                    container=False,
+                    padding=False,
+                )
                 upload = gr.File(
-                    label="论文文件（PDF / Word / 图片）",
+                    label="论文文件",
+                    show_label=False,
                     file_count="single",
                     file_types=ALLOWED_SUFFIXES,
                     type="filepath",
-                    height=170,
+                    height=118,
                     elem_id="pr_upload",
                 )
                 tts_picker = gr.Dropdown(
@@ -416,8 +425,17 @@ def build_demo(cfg: Config) -> gr.Blocks:
                     lines=2,
                     elem_id="pr_status",
                 )
+                gr.HTML(
+                    '<div class="pr-field">'
+                    '<span class="pr-field-name">朗读</span>'
+                    '<span class="pr-field-hint">导览摘要 · 生成后可播放</span>'
+                    "</div>",
+                    container=False,
+                    padding=False,
+                )
                 audio = gr.Audio(
-                    label="朗读（导览摘要）",
+                    label="朗读",
+                    show_label=False,
                     type="filepath",
                     interactive=False,
                     elem_id="pr_audio",

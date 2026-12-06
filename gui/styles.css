@@ -225,32 +225,78 @@ body.dark #pr_run {
   box-shadow: 0 14px 30px rgba(63, 143, 116, 0.38) !important;
 }
 
-/* ---------------- 上传区：别再裁掉文字/图标 ---------------- */
+/* ---------------- 字段小标题（放在控件上方，替代 Gradio 自带的浮动标签） ---------------- */
+.pr-field {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 6px;
+}
+
+.pr-field-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--pr-ink);
+}
+
+.pr-field-hint {
+  font-size: 11px;
+  color: var(--pr-muted);
+}
+
+/* ---------------- 上传区：紧凑、内容完整 ---------------- */
 #pr_upload {
   background: var(--pr-input) !important;
   border: 1px dashed var(--pr-hair) !important;
   border-radius: 14px !important;
-  padding: 4px !important;
+  height: 118px !important;
+  min-height: 118px !important;
+  padding: 6px !important;
   overflow: visible !important;
 }
 
 #pr_upload .wrap,
-#pr_upload .block,
-#pr_upload .file-preview {
+#pr_upload .block {
+  padding: 6px !important;
+  height: 100% !important;
   overflow: visible !important;
 }
 
-#pr_upload .icon-wrap,
 #pr_upload svg {
-  margin-bottom: 6px;
+  width: 24px !important;
+  height: 24px !important;
+}
+
+#pr_upload .icon-wrap {
+  margin-bottom: 0 !important;
 }
 
 #pr_upload span,
 #pr_upload p {
-  line-height: 1.6 !important;
+  font-size: 12.5px !important;
+  line-height: 1.55 !important;
   white-space: normal !important;
   overflow: visible !important;
-  text-overflow: clip !important;
+}
+
+/* ---------------- 音频：紧凑 ---------------- */
+#pr_audio {
+  background: var(--pr-input) !important;
+  border: 1px solid var(--pr-hair) !important;
+  border-radius: 14px !important;
+  padding: 6px !important;
+  min-height: 60px !important;
+}
+
+#pr_audio .wrap,
+#pr_audio .audio-container {
+  min-height: 48px !important;
+}
+
+#pr_audio audio {
+  max-height: 44px !important;
+  border-radius: 10px !important;
 }
 
 /* ---------------- 状态 / 音频 ---------------- */

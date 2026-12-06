@@ -106,8 +106,11 @@ with urllib.request.urlopen(f"{base}/gradio_api/call/summarize/{event_id}", time
             ]
             for label, value in zip(labels, data):
                 if label == "doc_state":
-                    paragraphs = (value or {}).get("paragraphs", []) if isinstance(value, dict) else []
-                    print(f"[{label}] {type(value).__name__}: paragraphs={len(paragraphs)} title={(value or {}).get('title', '')!r}")
+                    if isinstance(value, dict):
+                        paragraphs = value.get("paragraphs", [])
+                        print(f"[{label}] dict: paragraphs={len(paragraphs)} title={value.get('title', '')!r}")
+                    else:
+                        print(f"[{label}] {type(value).__name__}: {str(value)[:100]}")
                     continue
                 text = "" if value is None else str(value)
                 print(f"[{label}] {type(value).__name__}: {text[:180].replace(chr(10), ' | ')}")
