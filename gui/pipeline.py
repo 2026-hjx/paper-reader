@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -24,11 +25,123 @@ import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-BRIDGE = ROOT / "plugin" / "python" / "omnilector_bridge.py"
+# PyInstaller 会把数据解压到临时目录（sys._MEIPASS），此时 __file__ 不再指向项目根。
+# 所有"找随包资源"的地方都必须走这里，而不是 Path(__file__).resolve().parent.parent。
+def _frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
+def resource_roots() -> list[Path]:
+    """按优先级列出可能的资源根目录：_MEIPASS → exe 所在目录 → 源码目录。"""
+    if _frozen():
+        roots: list[Path] = []
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            roots.append(Path(meipass))
+        roots.append(Path(sys.executable).resolve().parent)
+        return roots
+    return [Path(__file__).resolve().parent.parent]
+
+
+def resource_file(relative: str) -> Path:
+    """定位打包进 exe 的数据文件（gui/styles.css、plugin/python/*.py 等）。"""
+    relative_path = Path(relative)
+    for root in resource_roots():
+        candidate = root / relative_path
+        if candidate.exists():
+            return candidate
+    return resource_roots()[0] / relative_path
+
+
+ROOT = resource_roots()[0]
+BRIDGE = resource_file("plugin/python/omnilector_bridge.py")
 
 CJK = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
+
+# 冻结成 GUI 程序后没有控制台；子进程（python.exe / piper.exe / powershell）
+# 是控制台程序，不显式关掉窗口就会在屏幕上闪黑框。
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
+
+def _runnable_python(candidate: str, probe: str) -> bool:
+    try:
+        result = subprocess.run(
+            [candidate, "-c", probe],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=NO_WINDOW,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+_PYTHON_CACHE: str | None = None
+
+
+def system_python() -> str:
+    """打包后 sys.executable 是 exe 自己，不能拿它去跑 omnilector_bridge.py。
+
+    依次尝试：PAPER_READER_PYTHON → `py -3` → PATH 里的 python，并优先选
+    能 `import omnilector` 的那个（omnilector 装在系统 Python 里）。
+    """
+    global _PYTHON_CACHE
+    if _PYTHON_CACHE:
+        return _PYTHON_CACHE
+
+    override = os.environ.get("PAPER_READER_PYTHON", "").strip()
+    if override and Path(override).is_file():
+        _PYTHON_CACHE = override
+        return override
+
+    if not _frozen():
+        _PYTHON_CACHE = sys.executable
+        return _PYTHON_CACHE
+
+    candidates: list[str] = []
+    launcher = shutil.which("py")
+    if launcher:
+        try:
+            result = subprocess.run(
+                [launcher, "-3", "-c", "import sys;print(sys.executable)"],
+                capture_output=True,
+                text=True,
+                timeout=20,
+                creationflags=NO_WINDOW,
+            )
+            if result.returncode == 0 and result.stdout.strip():
+                candidates.append(result.stdout.strip())
+        except (OSError, subprocess.SubprocessError):
+            pass
+    for name in ("python", "python3", "python3.14", "python3.13", "python3.12"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(found)
+
+    seen: set[str] = set()
+    usable: list[str] = []
+    for candidate in candidates:
+        key = os.path.normcase(os.path.abspath(candidate))
+        if key in seen or key == os.path.normcase(os.path.abspath(sys.executable)):
+            continue
+        seen.add(key)
+        if not Path(candidate).is_file():
+            continue
+        usable.append(candidate)
+
+    for candidate in usable:
+        if _runnable_python(candidate, "import omnilector"):
+            _PYTHON_CACHE = candidate
+            return candidate
+    for candidate in usable:
+        if _runnable_python(candidate, "import sys"):
+            _PYTHON_CACHE = candidate
+            return candidate
+
+    _PYTHON_CACHE = sys.executable
+    return _PYTHON_CACHE
 
 # ---------------------------------------------------------------- configuration
 
@@ -40,7 +153,7 @@ def _env(name: str, fallback: str) -> str:
 
 @dataclass
 class Config:
-    python: str = field(default_factory=lambda: _env("PAPER_READER_PYTHON", sys.executable))
+    python: str = field(default_factory=system_python)
     base_url: str = "http://127.0.0.1:11434/v1"
     model: str = "qwen2.5:7b"
     max_prompt_tokens: int = 2000
@@ -78,6 +191,8 @@ class Config:
 
     def check(self) -> None:
         assert_loopback(self.base_url)
+        if not BRIDGE.is_file():
+            raise RuntimeError(f"找不到 omnilector_bridge.py：{BRIDGE}")
         if self.tts_engine == "piper":
             if not Path(self.piper_exe).is_file():
                 raise RuntimeError(f"找不到 piper.exe：{self.piper_exe}")
@@ -192,6 +307,7 @@ def ingest(path: str, cfg: Config, languages: str = "zh", max_pages: int = 80) -
         text=True,
         encoding="utf-8",
         timeout=600,
+        creationflags=NO_WINDOW,
     )
     stdout = (result.stdout or "").strip()
     if not stdout:
@@ -637,6 +753,7 @@ def synthesize_piper(text: str, cfg: Config, tag: str = "gui") -> dict:
         input=text.encode("utf-8"),
         capture_output=True,
         timeout=cfg.piper_timeout,
+        creationflags=NO_WINDOW,
     )
     if result.returncode != 0 or not out_path.is_file() or out_path.stat().st_size < 1000:
         stderr = (result.stderr or b"").decode("utf-8", "replace")[-400:]

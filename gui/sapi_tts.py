@@ -21,6 +21,9 @@ except Exception:  # noqa: BLE001
 
 _LOCK = threading.Lock()
 
+# 打包成 --noconsole 程序后，powershell 是控制台程序；不加这个标志会闪一下黑框
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+
 # 本机实测只有这两个 SAPI5 语音；OneCore 的 Kangkang/Yaoyao 需要 WinRT，未接入
 FALLBACK_VOICES = [
     {
@@ -149,6 +152,7 @@ $synth.Dispose()
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path],
             capture_output=True,
             timeout=180,
+            creationflags=NO_WINDOW,
         )
         if result.returncode != 0:
             raise RuntimeError(

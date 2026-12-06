@@ -10,9 +10,16 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
+import socket
 import sys
+import threading
+import time
 import traceback
+import urllib.error
+import urllib.request
+import webbrowser
 from pathlib import Path
 
 # 必须在 import gradio 之前关闭遥测与分享相关的网络行为
@@ -35,7 +42,7 @@ import export as note_export  # noqa: E402
 import qa as paper_qa  # noqa: E402
 import sapi_tts  # noqa: E402
 import search as paper_search  # noqa: E402
-from pipeline import Config, run_pipeline, wav_seconds  # noqa: E402
+from pipeline import Config, resource_file, run_pipeline, wav_seconds  # noqa: E402
 
 ALLOWED_SUFFIXES = [".pdf", ".docx", ".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff"]
 
@@ -83,7 +90,22 @@ EMPTY = ("", "", "", "", "", None, "", "", None, "", "", None)
 
 # 划词菜单：在 <head> 里注入，等组件出现后绑定。
 # 注意：<textarea> 里的选中内容 window.getSelection() 拿不到，必须用 selectionStart/End。
-STYLE_PATH = Path(__file__).resolve().parent / "styles.css"
+# 打包后 __file__ 指向 _MEIPASS，styles.css 要按"随包资源"去找。
+STYLE_PATH = resource_file("gui/styles.css")
+
+# 图标：打包时由 build.bat 的 --add-data 放到 exe 根目录；开发态回退到原文件。
+ICON_CANDIDATES = [
+    "app.ico",
+    r"D:\jmduw-bsfjy\p3r68-cdx67\jmduw-bsfjy-001.ico",
+]
+
+
+def _favicon_path() -> str | None:
+    for entry in ICON_CANDIDATES:
+        candidate = Path(entry) if Path(entry).is_absolute() else resource_file(entry)
+        if candidate.is_file():
+            return str(candidate)
+    return None
 
 
 def _head_html() -> str:
@@ -98,6 +120,104 @@ def _head_html() -> str:
 
 def _log(message: str) -> None:
     print(f"[paper-reader] {message}", flush=True)
+
+
+# ---------------------------------------------------------------- env checks
+
+
+def _ollama_root(cfg: Config) -> str:
+    """http://127.0.0.1:11434/v1 -> http://127.0.0.1:11434"""
+    base = cfg.base_url.rstrip("/")
+    return base[:-3].rstrip("/") if base.endswith("/v1") else base
+
+
+def probe_ollama(cfg: Config, timeout: float = 1.5) -> tuple[str, str]:
+    """探一下本机 Ollama，返回 (level, message)，level ∈ ok / warn / error。
+
+    只读一次 /api/tags，任何异常都吞掉：Ollama 没起来时界面也必须能正常打开。
+    """
+    root = _ollama_root(cfg)
+    try:
+        with urllib.request.urlopen(root + "/api/tags", timeout=timeout) as response:
+            payload = json.loads(response.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as exc:
+        return "warn", f"Ollama 有响应，但 `/api/tags` 返回 HTTP {exc.code}。"
+    except Exception as exc:  # noqa: BLE001  URLError / timeout / JSONDecodeError
+        return "error", f"连不上 `{root}`（{type(exc).__name__}）。"
+
+    models = [str(item.get("name") or "") for item in payload.get("models") or []]
+    if not models:
+        return "warn", "Ollama 正在运行，但一个模型都没有。请执行 `ollama pull qwen2.5:7b`。"
+    if cfg.model not in models and f"{cfg.model}:latest" not in models:
+        shown = "、".join(models[:5])
+        return "warn", f"Ollama 正在运行，但没有 `{cfg.model}`。已安装：{shown}"
+    return "ok", f"Ollama 已连接 · {cfg.model}"
+
+
+def _ollama_banner(cfg: Config) -> str:
+    """Ollama 不可用时在页面顶部挂一条友好提示；正常时什么都不渲染。"""
+    level, message = probe_ollama(cfg)
+    if level == "ok":
+        return ""
+
+    color = "#c0392b" if level == "error" else "#b9770e"
+    background = "rgba(192,57,43,.08)" if level == "error" else "rgba(185,119,14,.10)"
+    if level == "error":
+        advice = (
+            "请先打开一个终端运行 <code>ollama serve</code>"
+            "（并确认已执行 <code>ollama pull qwen2.5:7b</code>），然后"
+        )
+    else:
+        advice = "处理完之后"
+    return (
+        f'<div style="margin:10px 0 14px;padding:12px 16px;border-radius:12px;'
+        f'border:1px solid {color}55;background:{background};color:{color};'
+        f'font-size:14px;line-height:1.65;">'
+        "<strong>⚠️ 本地模型不可用</strong><br>"
+        f"{message}<br>"
+        f'{advice} <a href="/" style="color:inherit;text-decoration:underline;">重新检测</a>。'
+        "在这之前，「一键总结 / 问答 / 划词」会提示连接失败，其余功能不受影响。"
+        "</div>"
+    )
+
+
+# ---------------------------------------------------------------- browser / port
+
+
+def _pick_port(preferred: int, attempts: int = 12) -> int:
+    """7860 被占用时顺延，避免打包后双击没反应。"""
+    for port in range(preferred, preferred + attempts):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            try:
+                probe.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        return port
+    return preferred
+
+
+def _open_browser_when_ready(url: str, timeout: float = 120.0) -> None:
+    """后台线程：等服务真正起来后再调系统默认浏览器。
+
+    inbrowser=True 在 PyInstaller 的 no-console 模式下偶尔不生效，所以自己轮询。
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2) as response:
+                if response.status < 500:
+                    break
+        except Exception:  # noqa: BLE001
+            time.sleep(0.5)
+    else:
+        _log(f"等待服务超时，请手动访问 {url}")
+        return
+
+    try:
+        webbrowser.open(url)
+        _log(f"已用默认浏览器打开 {url}")
+    except Exception as exc:  # noqa: BLE001
+        _log(f"自动打开浏览器失败（{exc}），请手动访问 {url}")
 
 
 def _stats_markdown(result: dict) -> str:
@@ -362,6 +482,8 @@ def build_demo(cfg: Config) -> gr.Blocks:
     tts_items = _tts_choices()
 
     with gr.Blocks(title="paper-reader") as demo:
+        # Ollama 没启动时在顶部给一条友好提示，正常时这里是空字符串
+        gr.HTML(_ollama_banner(cfg), container=False, padding=False)
         gr.HTML(HERO_HTML, container=False, padding=False)
         theme_button = gr.Button("🌗 日夜模式", elem_id="pr_theme", size="sm")
         theme_button.click(fn=None, js=THEME_TOGGLE_JS)
@@ -553,21 +675,39 @@ def main() -> int:
     try:
         cfg.check()
     except Exception as error:  # noqa: BLE001
-        print(f"[错误] {error}")
+        message = f"[错误] {error}"
+        print(message)
+        # 打包成 GUI 程序后没有控制台，抛出去让 launcher 弹窗，别静默退出
+        if getattr(sys, "frozen", False):
+            raise RuntimeError(message) from error
         return 1
 
     print(f"模型：{cfg.model} @ {cfg.base_url}")
     print(f"Python：{cfg.python}")
     print(f"语音引擎：{cfg.tts_engine}")
     print(f"音频目录：{cfg.audio_dir}")
+    print(f"图标：{_favicon_path() or '（未找到，用 Gradio 默认图标）'}")
+    Path(cfg.audio_dir).mkdir(parents=True, exist_ok=True)
 
     demo = build_demo(cfg)
     demo.queue(default_concurrency_limit=1)
+
+    port = _pick_port(args.port)
+    browser_host = args.host if args.host not in ("0.0.0.0", "::") else "127.0.0.1"
+    url = f"http://{browser_host}:{port}"
+    if port != args.port:
+        print(f"[warn] 端口 {args.port} 被占用，改用 {port}")
+    print(f"界面地址：{url}")
+
+    if not args.no_browser and os.environ.get("PAPER_READER_NO_BROWSER", "") != "1":
+        threading.Thread(target=_open_browser_when_ready, args=(url,), daemon=True).start()
+
     demo.launch(
         server_name=args.host,
-        server_port=args.port,
-        inbrowser=not args.no_browser,
+        server_port=port,
+        inbrowser=False,
         share=False,
+        favicon_path=_favicon_path(),
         theme=gr.themes.Soft(
             primary_hue=gr.themes.colors.blue,
             neutral_hue=gr.themes.colors.slate,

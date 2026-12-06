@@ -1,0 +1,1 @@
+import{n as e}from"./splatFileLoader-BM97NdiQ.js";export{e as gaussianSplattingPixelShaderWGSL};

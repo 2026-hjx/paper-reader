@@ -40,3 +40,10 @@ secrets.json
 Thumbs.db
 desktop.ini
 .DS_Store
+
+build/
+dist/
+*.spec
+__pycache__/
+.venv/
+logs/
