@@ -70,6 +70,7 @@ pyinstaller --noconfirm --clean --onedir --windowed ^
   --hidden-import win32com.client ^
   --hidden-import pythoncom ^
   --hidden-import pywintypes ^
+  --hidden-import psutil ^
   --exclude-module torch ^
   --exclude-module tensorflow ^
   --exclude-module transformers ^

@@ -97,6 +97,7 @@ EMPTY = ("", "", "", "", EMPTY_GALLERY, EMPTY_HINT, "", None, "", "", None, "", 
 
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024      # 单文件 50 MB
 CLEANUP_MAX_AGE_SECONDS = 24 * 60 * 60   # 只清一天前的缓存
+EXIT_DELAY_SECONDS = 2.5                 # 先让前端收到“已关闭”，再杀进程
 LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
@@ -694,6 +695,65 @@ def make_export_handler():
     return handler
 
 
+# ---------------------------------------------------------------- exit
+
+_EXIT_SCHEDULED = False
+
+
+def _terminate_process_tree() -> None:
+    """先杀子进程（例如正在解析的 bridge），再硬退出当前进程。"""
+    try:
+        import psutil
+
+        current = psutil.Process(os.getpid())
+        for child in current.children(recursive=True):
+            try:
+                child.kill()
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception:  # noqa: BLE001
+        pass
+    os._exit(0)
+
+
+def _schedule_exit(delay: float = EXIT_DELAY_SECONDS) -> None:
+    """先让前端收到“服务已关闭”，再在后台硬退出。
+
+    Gradio 跑在 uvicorn 线程里，sys.exit() 只会退出当前线程，必须用 os._exit()。
+    """
+    global _EXIT_SCHEDULED
+    if _EXIT_SCHEDULED:
+        return
+    _EXIT_SCHEDULED = True
+
+    def worker() -> None:
+        time.sleep(delay)
+        _log("exit: terminating process tree")
+        _terminate_process_tree()
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def make_exit_handlers():
+    """三段式退出：点按钮 → 出现确认条 → 确认后提示并退出（可取消）。"""
+
+    def ask():
+        return gr.update(visible=True)
+
+    def cancel():
+        return gr.update(visible=False)
+
+    def confirm():
+        _log("exit: confirmed by user")
+        _schedule_exit()
+        return (
+            gr.update(value="✅ 服务已关闭，您可以关闭此网页了。"),
+            gr.update(visible=False),
+        )
+
+    return ask, cancel, confirm
+
+
 # ---------------------------------------------------------------- layout
 
 
@@ -704,6 +764,7 @@ def build_demo(cfg: Config) -> gr.Blocks:
     translate_handler = make_selection_handler(cfg, "translate")
     explain_handler = make_selection_handler(cfg, "explain")
     export_handler = make_export_handler()
+    exit_ask, exit_cancel, exit_confirm = make_exit_handlers()
     rotate_handler = make_rotate_handler()
     mirror_handler = make_mirror_handler()
 
@@ -872,6 +933,14 @@ def build_demo(cfg: Config) -> gr.Blocks:
                 export_button = gr.Button("导出 Markdown 笔记", variant="secondary")
                 download_button = gr.DownloadButton("下载 .md", visible=False, variant="primary")
                 export_status = gr.Markdown("", scale=3)
+            with gr.Row():
+                exit_button = gr.Button("⏻ 退出程序", variant="stop", scale=1, elem_id="pr_exit")
+                exit_message = gr.Markdown("", scale=3)
+            with gr.Group(visible=False) as exit_confirm_group:
+                gr.Markdown("⚠️ **确定要退出吗？** 退出后需要重新双击 exe 启动。")
+                with gr.Row():
+                    exit_confirm_button = gr.Button("确认退出", variant="stop")
+                    exit_cancel_button = gr.Button("取消", variant="secondary")
 
         gr.Markdown(
             f"<sub>模型 `{cfg.model}` · 端点 `{cfg.base_url}` · "
@@ -959,6 +1028,26 @@ def build_demo(cfg: Config) -> gr.Blocks:
             inputs=[doc_state, qa_history],
             outputs=[download_button, export_status],
             api_name="export_note",
+        )
+
+        # 退出流程不走队列，避免被正在跑的总结任务卡住
+        exit_button.click(
+            fn=exit_ask,
+            inputs=None,
+            outputs=[exit_confirm_group],
+            queue=False,
+        )
+        exit_cancel_button.click(
+            fn=exit_cancel,
+            inputs=None,
+            outputs=[exit_confirm_group],
+            queue=False,
+        )
+        exit_confirm_button.click(
+            fn=exit_confirm,
+            inputs=None,
+            outputs=[exit_message, exit_confirm_group],
+            queue=False,
         )
 
     return demo
