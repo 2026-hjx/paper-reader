@@ -153,8 +153,60 @@ def cleanup_stale_cache(cfg: Config) -> int:
 
 # 划词菜单：在 <head> 里注入，等组件出现后绑定。
 # 注意：<textarea> 里的选中内容 window.getSelection() 拿不到，必须用 selectionStart/End。
-# 打包后 __file__ 指向 _MEIPASS，styles.css 要按"随包资源"去找。
-STYLE_PATH = resource_file("gui/styles.css")
+
+_CSS_CACHE: str | None = None
+
+
+def _style_candidates() -> list[Path]:
+    """按优先级列出 styles.css 可能的位置。
+
+    打包后 launcher 会设置 PAPER_READER_GUI_DIR / PAPER_READER_RESOURCE_DIR，
+    这样即使 __file__ 指向 _MEIPASS 里的临时路径也不会找错。
+    """
+    candidates: list[Path] = []
+    gui_env = os.environ.get("PAPER_READER_GUI_DIR", "").strip()
+    if gui_env:
+        candidates.append(Path(gui_env) / "styles.css")
+    resource_env = os.environ.get("PAPER_READER_RESOURCE_DIR", "").strip()
+    if resource_env:
+        candidates.append(Path(resource_env) / "gui" / "styles.css")
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidates.append(Path(meipass) / "gui" / "styles.css")
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "gui" / "styles.css")
+        candidates.append(exe_dir / "_internal" / "gui" / "styles.css")
+    candidates.append(Path(__file__).resolve().parent / "styles.css")
+    candidates.append(resource_file("gui/styles.css"))
+    return candidates
+
+
+def _style_css() -> str:
+    """读取主题 CSS；找不到时把查找过的路径全部写进日志，避免再次静默丢样式。"""
+    global _CSS_CACHE
+    if _CSS_CACHE is not None:
+        return _CSS_CACHE
+
+    tried: list[Path] = []
+    for candidate in _style_candidates():
+        if candidate in tried:
+            continue
+        tried.append(candidate)
+        try:
+            css = candidate.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        if css.strip():
+            _log(f"styles.css: {candidate} ({len(css)} chars)")
+            _CSS_CACHE = css
+            return css
+
+    _log("[warn] 找不到 styles.css，界面会退化成 Gradio 默认主题；已查找：")
+    for candidate in tried:
+        _log(f"  - {candidate}")
+    _CSS_CACHE = ""
+    return ""
 
 # 图标：打包时由 build.bat 的 --add-data 放到 exe 根目录；开发态回退到原文件。
 ICON_CANDIDATES = [
@@ -174,11 +226,7 @@ def _favicon_path() -> str | None:
 def _head_html() -> str:
     """Gradio 6 会把 css_paths 里的规则做容器作用域重写（body/变量会失效），
     所以样式直接以 <style> 注入 <head>，保持全局作用域。"""
-    try:
-        css = STYLE_PATH.read_text(encoding="utf-8")
-    except OSError:
-        css = ""
-    return f"<style>\n{css}\n</style>\n" + THEME_HEAD
+    return f"<style>\n{_style_css()}\n</style>\n" + THEME_HEAD
 
 
 def _log(message: str) -> None:

@@ -142,6 +142,10 @@ def main() -> int:
     if str(gui_dir) not in sys.path:
         sys.path.insert(0, str(gui_dir))
 
+    # 把绝对路径传给 app.py，避免打包后 __file__ / _MEIPASS 解析出岔子
+    os.environ.setdefault("PAPER_READER_RESOURCE_DIR", str(_base_dir()))
+    os.environ.setdefault("PAPER_READER_GUI_DIR", str(gui_dir))
+
     if _frozen():
         print(f"[launcher] base={_base_dir()}")
         print(f"[launcher] gui={gui_dir}")
